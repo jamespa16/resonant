@@ -92,10 +92,9 @@ def _clarinet_like() -> Instrument:
     )
 
 
-def test_synthesize_note_fallback_warns_and_is_bounded() -> None:
+def test_synthesize_note_real_model_is_bounded() -> None:
     inst = _clarinet_like()
-    with pytest.warns(UserWarning, match="falling back"):
-        x = synth.synthesize_note(inst, "D3", duration=0.5)
+    x = synth.synthesize_note(inst, "D3", duration=0.5)
     assert x.dtype == np.float64 and x.shape == (SR // 2,)
     assert np.all(np.isfinite(x)) and np.max(np.abs(x)) <= 1.0
     assert np.max(np.abs(x)) > 0.5
@@ -142,8 +141,7 @@ def test_render_wav_and_cli(tmp_path, capsys) -> None:
     proj = tmp_path / "w.toml"
     whistle_project().save(proj)
     out = tmp_path / "n.wav"
-    with pytest.warns(UserWarning, match="falling back"):
-        rc = main(["play", str(proj), "D5", "--wav", str(out), "--duration", "0.3"])
+    rc = main(["play", str(proj), "D5", "--wav", str(out), "--duration", "0.3"])
     assert rc == 0 and out.exists()
     capsys.readouterr()
 
