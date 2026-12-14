@@ -1,19 +1,76 @@
 """Time-domain synthesis for audio preview (Phase 2).
 
-**Interface stub.** Audio playback needs the ``audio`` extra (sounddevice + system PortAudio).
+Pipeline: input impedance -> reflection function (:mod:`.reflection`) -> nonlinear excitation
+(:mod:`.reed` for reeds, :mod:`.jet` for fipple/air-jet flutes) -> normalised mono audio.
+These are preview/prediction models, not differentiable. Playback needs the ``audio`` extra
+(sounddevice + system PortAudio); it is imported lazily.
 """
 
 from __future__ import annotations
+
+import warnings
+import wave
+from pathlib import Path
 
 import numpy as np
 from numpy.typing import NDArray
 
 from resonant.geometry.instrument import Instrument
 from resonant.physics.air import PhysicalConditions
+from resonant.synth.analysis import (
+    attack_time,
+    estimate_f0,
+    harmonic_amplitudes,
+    odd_even_ratio,
+    spectral_centroid,
+)
+from resonant.synth.analytic import ImpedanceFn, cylinder_impedance_fn
+from resonant.synth.jet import JetParams, simulate_jet
+from resonant.synth.reed import ReedParams, simulate_reed
+from resonant.synth.reflection import ReflectionFunction, reflection_function
 
-__all__ = ["DEFAULT_SAMPLE_RATE", "play", "synthesize_note"]
+__all__ = [
+    "DEFAULT_SAMPLE_RATE",
+    "AudioUnavailableError",
+    "ImpedanceFn",
+    "JetParams",
+    "ReedParams",
+    "ReflectionFunction",
+    "attack_time",
+    "cylinder_impedance_fn",
+    "estimate_f0",
+    "harmonic_amplitudes",
+    "odd_even_ratio",
+    "play",
+    "reflection_function",
+    "render_wav",
+    "simulate_jet",
+    "simulate_reed",
+    "spectral_centroid",
+    "synthesize_note",
+]
 
 DEFAULT_SAMPLE_RATE = 44_100
+
+
+class AudioUnavailableError(OSError):
+    """Raised when audio playback is not possible (no sounddevice / PortAudio)."""
+
+
+def _default_pressure(kind: str, instrument: Instrument) -> float:
+    if kind in ("single_reed", "double_reed"):
+        exc = instrument.excitation
+        return 0.45 * float(exc.reed_stiffness * exc.tip_opening)  # type: ignore[union-attr]
+    return 400.0
+
+
+def _fallback_impedance(
+    instrument: Instrument, fingering: NDArray[np.float64], air_c: float, air_rho: float
+) -> ImpedanceFn:
+    xs = [h.position for h, f in zip(instrument.holes, fingering, strict=True) if f >= 0.5]
+    length = xs[0] if xs else instrument.bore.length
+    radii = [float(instrument.bore.radius(x)) for x in np.linspace(0.0, length, 9)]
+    return cylinder_impedance_fn(length, float(np.mean(radii)), c=air_c, rho=air_rho)
 
 
 def synthesize_note(
@@ -24,15 +81,145 @@ def synthesize_note(
     duration: float = 1.0,
     sample_rate: int = DEFAULT_SAMPLE_RATE,
     blowing_pressure: float | None = None,
+    impedance_fn: ImpedanceFn | None = None,
+    seed: int = 0,
 ) -> NDArray[np.float64]:
     """Synthesize a note (by name from the instrument's fingering chart).
+
+    The excitation model follows ``instrument.excitation.kind``: reeds use
+    :func:`simulate_reed`, fipple and air-jet flutes use :func:`simulate_jet`. Output is
+    peak-normalised to 0.9 with a 10 ms fade-in and 30 ms fade-out.
+
+    Args:
+        impedance_fn: injectable impedance ``freqs -> Z``. By default
+            :func:`resonant.acoustics.input_impedance` is used; if it is not implemented a lossy
+            cylinder of the length to the first open hole is used and a warning is issued.
+        blowing_pressure: Pa (mouth pressure for reeds, flue pressure for jets); model default if
+            ``None``.
 
     Returns:
         Mono signal, shape ``(round(duration * sample_rate),)``, float64 in [-1, 1].
     """
-    raise NotImplementedError("synthesis not implemented yet (Phase 2)")
+    chart = {f.note: f for f in instrument.fingerings.fingerings}
+    if note not in chart:
+        raise ValueError(f"note {note!r} not in fingering chart ({sorted(chart)})")
+    fingering = np.asarray(chart[note].open_fractions(), dtype=np.float64)
+    air = (conditions or PhysicalConditions()).air()
+    c, rho = float(air.c), float(air.rho)
+    r0 = float(instrument.bore.radius(0.0))
+    zc = rho * c / (np.pi * r0**2)
+    kind = instrument.excitation.kind
+    if impedance_fn is None:
+        impedance_fn = _acoustics_impedance(instrument, fingering, air, c, rho)
+    refl = reflection_function(impedance_fn, zc, float(sample_rate))
+    p_blow = _default_pressure(kind, instrument) if blowing_pressure is None else blowing_pressure
+    exc = instrument.excitation
+    if kind in ("single_reed", "double_reed"):
+        reed = ReedParams(
+            tip_opening=exc.tip_opening,  # type: ignore[union-attr]
+            width=exc.reed_width,  # type: ignore[union-attr]
+            stiffness=exc.reed_stiffness,  # type: ignore[union-attr]
+            frequency=exc.reed_frequency,  # type: ignore[union-attr]
+            damping=exc.reed_damping,  # type: ignore[union-attr]
+        )
+        raw = simulate_reed(refl, reed, p_blow, duration, rho=rho, seed=seed)
+    else:
+        raw = simulate_jet(refl, jet_params(instrument), p_blow, duration, rho=rho, c=c, seed=seed)
+    return _finish(raw, sample_rate)
+
+
+def jet_params(instrument: Instrument) -> JetParams:
+    """Jet geometry from a ``Fipple`` or ``AirJet`` excitation."""
+    exc = instrument.excitation
+    if exc.kind == "fipple":
+        return JetParams(
+            window_length=exc.window_length,
+            flue_height=exc.windway_height,
+            window_area=exc.window_length * exc.window_width,
+        )
+    if exc.kind == "air_jet":
+        return JetParams(
+            window_length=exc.jet_length,
+            flue_height=1.0e-3,
+            window_area=exc.hole_length * exc.hole_width,
+        )
+    raise ValueError(f"{exc.kind} is not a jet excitation")
+
+
+def _acoustics_impedance(
+    instrument: Instrument,
+    fingering: NDArray[np.float64],
+    air: object,
+    c: float,
+    rho: float,
+) -> ImpedanceFn:
+    try:
+        import jax.numpy as jnp
+
+        from resonant import acoustics
+        from resonant.geometry import to_params
+
+        params, _ = to_params(instrument)
+        fing = jnp.asarray(fingering)
+        # probe once so that NotImplementedError surfaces here
+        acoustics.input_impedance(params, fing, jnp.asarray([100.0]), air)  # type: ignore[arg-type]
+
+        def fn(freqs: NDArray[np.float64]) -> NDArray[np.complex128]:
+            z = acoustics.input_impedance(params, fing, jnp.asarray(freqs), air)  # type: ignore[arg-type]
+            return np.asarray(z, dtype=np.complex128)
+
+        return fn
+    except NotImplementedError:
+        warnings.warn(
+            "resonant.acoustics.input_impedance is not implemented; falling back to an "
+            "equivalent lossy cylinder",
+            stacklevel=3,
+        )
+        return _fallback_impedance(instrument, fingering, c, rho)
+
+
+def _finish(raw: NDArray[np.float64], sample_rate: int) -> NDArray[np.float64]:
+    x = np.nan_to_num(np.asarray(raw, dtype=np.float64))
+    n = x.size
+    peak = float(np.max(np.abs(x))) if n else 0.0
+    if peak > 0.0:
+        x = x * (0.9 / peak)
+    nin = min(int(0.01 * sample_rate), n)
+    nout = min(int(0.03 * sample_rate), n)
+    if nin:
+        x[:nin] *= 0.5 * (1.0 - np.cos(np.pi * np.arange(nin) / nin))
+    if nout:
+        x[n - nout :] *= 0.5 * (1.0 + np.cos(np.pi * np.arange(1, nout + 1) / nout))
+    return np.clip(x, -1.0, 1.0)
+
+
+def render_wav(signal: NDArray[np.float64], sample_rate: int, path: str | Path) -> Path:
+    """Write a mono 16-bit PCM WAV file (stdlib ``wave``)."""
+    pcm = (np.clip(np.asarray(signal, dtype=np.float64), -1.0, 1.0) * 32767.0).astype("<i2")
+    out = Path(path)
+    with wave.open(str(out), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(int(sample_rate))
+        w.writeframes(pcm.tobytes())
+    return out
 
 
 def play(signal: NDArray[np.float64], sample_rate: int = DEFAULT_SAMPLE_RATE) -> None:
-    """Play a mono signal on the default audio device (blocking)."""
-    raise NotImplementedError("audio playback not implemented yet (Phase 2)")
+    """Play a mono signal on the default audio device (blocking).
+
+    Raises:
+        AudioUnavailableError: sounddevice or PortAudio is missing, or no device works.
+    """
+    try:
+        import sounddevice as sd
+    except (ImportError, OSError) as exc:
+        raise AudioUnavailableError(
+            "audio playback needs the 'audio' extra and the system PortAudio library "
+            f"(e.g. apt install libportaudio2): {exc}. Use --wav to write a file instead."
+        ) from exc
+    try:
+        sd.play(np.asarray(signal, dtype=np.float32), sample_rate)
+        sd.wait()
+    except sd.PortAudioError as exc:
+        raise AudioUnavailableError(f"audio playback failed: {exc}") from exc

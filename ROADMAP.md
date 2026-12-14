@@ -137,7 +137,7 @@ Goal: turn "timbre" and "plays well" into quantities we can compute and optimize
 - [ ] Impedance peak heights and Q factors (relate to ease of playing and dynamic range)
 - [ ] Tone hole lattice cutoff frequency (Benade), the main lever on brightness
 - [ ] Register/octave behaviour: second-register tuning and register hole placement
-- [ ] **Time-domain excitation models** for audio synthesis and spectral prediction:
+- [x] **Time-domain excitation models** for audio synthesis and spectral prediction:
   - Single reed: nonlinear reed + reflection function / digital waveguide
   - Air jet: jet-drive model for flutes and recorders
   - Use them to predict spectral centroid and harmonic content, and to let the user listen to a design
