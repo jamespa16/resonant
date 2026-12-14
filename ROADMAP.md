@@ -42,8 +42,8 @@ meet those goals. It then exports that geometry as a model you can 3D print.
 
 ## Technology choices
 
-Decided: **Qt desktop app** for the GUI, **MIT licence** for the project. The rest is proposed, to
-confirm in Phase 0.
+Decided: **Qt desktop app** for the GUI, **MIT licence** for the project. The rest was confirmed
+in Phase 0 (see the "Decided in Phase 0" notes below the table).
 
 | Concern | Proposal | Rationale |
 |---|---|---|
@@ -56,6 +56,24 @@ confirm in Phase 0.
 | Audio preview | sounddevice | Play synthesized tones |
 | Project format | TOML/JSON with a versioned schema (pydantic) | Readable, diffable, reproducible |
 | Testing | pytest + reference datasets | Regression tests against known instruments |
+
+Decided in Phase 0:
+
+- **Python 3.13** (pinned in `.python-version`; `requires-python = ">=3.12,<3.14"`). 3.14 is not
+  yet supported by the whole stack. Packaging with **uv** (src layout, hatchling backend,
+  `uv.lock` committed). Extras: `cad` (manifold3d, trimesh, build123d), `gui` (PySide6, pyqtgraph,
+  pyvista, pyvistaqt), `audio` (sounddevice; needs system PortAudio). Dev group: pytest, ruff, mypy.
+- **JAX** with float64 enabled on `import resonant`; **optax** for gradient optimizers, SciPy
+  available for constrained solves.
+- **build123d** (OpenCascade) and **manifold3d/trimesh** all install on 3.13; the CAD phase picks
+  which to use for what.
+- **Ruff** (lint + format) and **mypy** (strict, pydantic plugin) as type checker; GitHub Actions
+  CI runs lint, format check, mypy and pytest on CPU.
+- **Pydantic v2** models for geometry, targets and projects; project files are TOML or JSON with
+  an integer `schema_version` and a migration chain (`resonant.project.MIGRATIONS`).
+- **Conventions**: SI units internally (m, Pa, K, rad); `x = 0` at the excitation plane;
+  millimetres/degrees only for display. The JAX-facing geometry is the flat pytree
+  `resonant.geometry.InstrumentParams` + static `InstrumentSpec`.
 
 Stretch option: a **GPUI** (Rust, GPU-rendered) frontend. It would be faster and more polished,
 but it means writing the UI in Rust and calling the Python core through a process boundary
@@ -80,18 +98,18 @@ we can start with Qt and revisit GPUI after the GUI alpha (M4) without touching 
 ## Phase 0 — Foundations
 
 - [x] Decide GUI toolkit (Qt) and licence (MIT)
-- [ ] Confirm the remaining technology choices above; set up packaging (`pyproject.toml`), linting,
+- [x] Confirm the remaining technology choices above; set up packaging (`pyproject.toml`), linting,
       type checking and CI
-- [ ] Define the **geometry data model**:
+- [x] Define the **geometry data model** (`resonant.geometry`, incl. flat JAX params):
   - Bore: piecewise segments (cylinder, cone, spline), radius as a function of axial position
   - Tone holes: axial position, diameter, chimney height, undercut, angle, pad/key or open-finger
   - Mouthpiece/excitation interface: fipple/labium, air-jet embouchure, single reed, double reed
   - Fingering chart: per-note open/closed state for each hole
-- [ ] Define the **target specification** schema: key/tonic, note list or range, temperament and
+- [x] Define the **target specification** schema (`resonant.targets`): key/tonic, note list or range, temperament and
       reference pitch, tolerances in cents, timbre descriptors, ergonomic constraints
-- [ ] Conventions: SI units internally, mm in the UI, plus the physical constants (air temperature
-      and humidity, which set sound speed and losses)
-- [ ] Project file format with versioning
+- [x] Conventions: SI units internally, mm in the UI, plus the physical constants (air temperature
+      and humidity, which set sound speed and losses): `resonant.units`, `resonant.physics.air`
+- [x] Project file format with versioning (`resonant.project`, TOML/JSON, `schema_version`)
 
 ## Phase 1 — Forward acoustic model (1D, frequency domain)
 
@@ -214,7 +232,7 @@ Rough order, simplest first:
 
 | Milestone | Definition of done |
 |---|---|
-| **M0: Skeleton** | Repo, CI, geometry and target schema, project file round-trip |
+| **M0: Skeleton** | Repo, CI, geometry and target schema, project file round-trip. **Done.** |
 | **M1: Forward model** | TMM with tone holes and radiation matches OpenWInD reference cases within tolerance |
 | **M2: First design** | CLI: "6-hole whistle in D" → optimized geometry → watertight STL |
 | **M3: First print** | A printed whistle plays its full scale within ±10 cents of the design |
