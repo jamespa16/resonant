@@ -17,7 +17,11 @@ Model (Coltman 1976; Verge et al. 1994; Fabre, Hirschberg & Wijnands 1996; Fabre
 
 The sign of the feedback and the amplification are set so that the pipe sounds near an impedance
 minimum; at higher blowing pressure the delay ``tau`` shrinks and the second register takes over.
-The window inertance (flue end correction) and jet turbulence noise are not modelled. The output
+The window inertance ``M = rho L_eff / S_w`` (the flue/window end correction, from the same
+opening model as :func:`resonant.acoustics.excitation_impedance`) is a series mass in the
+excitation loop, ``p_j = p + R_w U + M dU/dt`` (trapezoidal discretisation). Without it the
+pipe sounds roughly 150 cents sharp for a whistle, because the real acoustic length of the
+window is missing. Jet turbulence noise is not modelled. The output
 is the pipe flow ``U`` (DC removed), which is proportional to the sound radiated from an open
 end up to a differentiation.
 """
@@ -42,6 +46,7 @@ class JetParams:
     flue_height: float = 1.2e-3  # h: jet thickness, m
     window_area: float = 4.0e-5  # S_w, m^2
     feedback_sign: float = -1.0
+    inertance: float = 0.0  # M: window/mouth inertance rho L_eff / S_w, kg/m^4 (0 = ignore)
 
 
 def simulate_jet(
@@ -75,7 +80,11 @@ def simulate_jet(
 
     pin = np.zeros(n + klen)
     flow = np.zeros(n)
-    denom = a + rw * b / zc
+    m_in = jet.inertance
+    reff = rw + 2.0 * m_in * fs
+    denom = a + reff * b / zc
+    u_prev = 0.0
+    du_prev = 0.0
     for i in range(n):
         env = min(i * dt / max(attack, dt), 1.0)
         uj = max(uj_full * env, 1e-3)
@@ -87,7 +96,9 @@ def simulate_jet(
         eta = jet.feedback_sign * h * gain * v / uj + noise[i] * h
         pj = 0.5 * rho * uj * uj * np.tanh(eta / h)
         hist = float(np.dot(rk, pin[i : i + klen]))
-        p_in = (pj - hist * (1.0 - rw / zc)) / denom
+        p_in = (pj - hist * (1.0 - reff / zc) + m_in * (2.0 * fs * u_prev + du_prev)) / denom
         pin[klen + i] = p_in
         flow[i] = (b * p_in - hist) / zc
+        du_prev = 2.0 * fs * (flow[i] - u_prev) - du_prev
+        u_prev = float(flow[i])
     return flow - float(np.mean(flow[n // 2 :])) if n else flow

@@ -145,17 +145,18 @@ reed area is an assumption; both need calibration. Gradients of playing frequenc
 
 Goal: turn "timbre" and "plays well" into quantities we can compute and optimize.
 
-- [ ] Harmonicity metrics: how well the higher impedance peaks align with integer multiples of the
+- [x] Harmonicity metrics: how well the higher impedance peaks align with integer multiples of the
       fundamental (this drives response, stability and spectral richness)
-- [ ] Impedance peak heights and Q factors (relate to ease of playing and dynamic range)
-- [ ] Tone hole lattice cutoff frequency (Benade), the main lever on brightness
-- [ ] Register/octave behaviour: second-register tuning and register hole placement
+- [x] Impedance peak heights and Q factors (relate to ease of playing and dynamic range)
+- [x] Tone hole lattice cutoff frequency (Benade), the main lever on brightness
+- [x] Register/octave behaviour: second-register tuning and register hole placement
 - [x] **Time-domain excitation models** for audio synthesis and spectral prediction:
   - Single reed: nonlinear reed + reflection function / digital waveguide
   - Air jet: jet-drive model for flutes and recorders
   - Use them to predict spectral centroid and harmonic content, and to let the user listen to a design
-- [ ] Map user-facing timbre controls (e.g. "dark ↔ bright", "pure ↔ reedy", "free ↔ resistant")
-      onto these metrics. **Research risk:** this mapping will need iteration and listening tests.
+- [x] Map user-facing timbre controls (e.g. "dark ↔ bright", "pure ↔ reedy", "free ↔ resistant")
+      onto these metrics. **Research risk (remains):** `resonant.metrics.timbre` is implemented but its
+      mapping and constants are uncalibrated heuristics that need iteration and listening tests.
 
 ## Phase 3 — Inverse design (optimization)
 
