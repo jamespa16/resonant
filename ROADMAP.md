@@ -162,20 +162,26 @@ Goal: turn "timbre" and "plays well" into quantities we can compute and optimize
 
 Goal: targets in, geometry out.
 
-- [ ] Parameterization: bore control points, hole positions, diameters and chimney heights,
+- [x] Parameterization: bore control points, hole positions, diameters and chimney heights,
       with reparameterization so that constraints are smooth (e.g. ordered hole positions)
+      (`resonant.optimize.parameterization`)
 - [ ] Objective function, as a weighted sum of:
-  - Pitch error per fingering, in cents (first and second registers)
-  - Harmonicity and timbre metric errors against the targets
-  - Regularizers: smooth bore, uniform hole sizes where possible
+  - [x] Pitch error per fingering, in cents (first and second registers)
+  - [ ] Harmonicity and timbre metric errors against the targets (plug-in point ready:
+        `resonant.optimize.register_term`; terms come with the metrics work)
+  - [x] Regularizers: smooth bore, uniform hole sizes where possible
 - [ ] Constraints:
-  - Ergonomics: finger reach and spacing, hand size presets, hole diameters that a fingertip covers
-  - Manufacturing: minimum wall thickness, maximum overhang, bed size (forces segmentation)
-- [ ] Optimizer stack: multi-start or CMA-ES global search → gradient refinement (L-BFGS/Adam)
-- [ ] Sensitivity analysis: which parameters most affect tuning; tolerance to print error
+  - [x] Ergonomics: finger reach and spacing, hand size presets, hole diameters that a fingertip covers
+  - [ ] Manufacturing: minimum wall thickness, hole-edge web and hole/bore ratio are smooth
+        penalties (done); maximum overhang and bed size are left to CAD (segmentation)
+- [x] Optimizer stack: multi-start or CMA-ES global search → gradient refinement (L-BFGS/Adam)
+- [x] Sensitivity analysis: which parameters most affect tuning; tolerance to print error
+      (plus post-print tuning advice: which holes to enlarge, how much to trim the foot)
 - [ ] Fingering system design: start with simple open-hole systems; add cross-fingerings,
-      half-holing and keyed holes later
-- [ ] Hand-tuning mode: lock some parameters and re-optimize the rest
+      half-holing and keyed holes later (open-hole chart generator done; cross-fingerings and
+      half-holing work when written in the chart; keyed holes not designed)
+- [x] Hand-tuning mode: lock some parameters and re-optimize the rest (`frozen` patterns,
+      `resonant optimize --freeze`)
 
 ## Phase 4 — CAD generation and manufacturability
 
@@ -254,7 +260,7 @@ validated instruments:
 |---|---|
 | **M0: Skeleton** | Repo, CI, geometry and target schema, project file round-trip. **Done.** |
 | **M1: Forward model** | TMM with tone holes and radiation matches OpenWInD reference cases within tolerance |
-| **M2: First design** | CLI: "6-hole whistle in D" → optimized geometry → watertight STL |
+| **M2: First design** | CLI: "6-hole whistle in D" → optimized geometry → watertight STL. **Done** (`resonant design whistle --key D --out d.toml --stl d.stl`, ~25 s; all 14 notes within ±1 cent of the forward model, which itself is not yet validated against real instruments) |
 | **M3: First print** | A printed whistle plays its full scale within ±10 cents of the design |
 | **M4: GUI alpha** | Design, inspect, tweak and export the whistle entirely in the GUI |
 | **M5: Timbre** | Timbre sliders produce measurably and audibly different printed instruments |

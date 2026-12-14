@@ -1,0 +1,272 @@
+"""Optimizer stack: global search (multi-start / CMA-ES) then gradient refinement.
+
+Stages are selected by ``settings.method``, a ``"+"``-joined list:
+
+* ``"multistart"`` (implied by ``n_starts > 1``): ``n_starts`` short L-BFGS runs from the
+  initial ``theta`` and random perturbations of it (``extra["multistart_sigma"]``, 0.5); the best
+  one continues.
+* ``"cmaes"``: CMA-ES from the current best (``extra["cmaes_sigma"]`` 0.3,
+  ``extra["cmaes_generations"]`` 40, ``extra["cmaes_popsize"]``); the population is evaluated
+  with ``jax.vmap`` over designs.
+* ``"lbfgs"`` (default local stage): SciPy L-BFGS-B on the jitted JAX value-and-gradient, with
+  Adam (optax) as a fallback when L-BFGS stops abnormally without converging.
+* ``"adam"``: Adam only (``extra["adam_lr"]``, 0.02).
+
+Bounds are built into the parameterization; other constraints are smooth penalties of the
+objective. Every iteration (L-BFGS iteration, CMA-ES generation, Adam step) appends the current
+best loss to the history and calls ``callback(iteration, loss)``; returning ``True`` cancels and
+the best design so far is returned (``info["cancelled"] = True``). To resume, pass the saved
+``info["theta"]`` as ``initial_theta`` (same project / settings), or optimise the saved project
+again (its instrument is the new starting point).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from resonant.optimize.cmaes import CMAES
+from resonant.optimize.objective import Objective
+from resonant.optimize.parameterization import Parameterization
+from resonant.optimize.result import OptimizationResult
+from resonant.optimize.settings import OptimizerSettings
+
+if TYPE_CHECKING:
+    from resonant.geometry.instrument import Instrument
+    from resonant.project import Project
+
+__all__ = ["ProgressCallback", "optimize"]
+
+ProgressCallback = Callable[[int, float], bool | None]
+"""``callback(iteration, loss)``; returning ``True`` requests cancellation."""
+
+
+class _Cancelled(Exception):
+    pass
+
+
+class _Tracker:
+    """Best-so-far bookkeeping, history and cancellation."""
+
+    def __init__(self, obj: Objective, callback: ProgressCallback | None) -> None:
+        self.obj = obj
+        self.callback = callback
+        self.best_f = math.inf
+        self.best_x: NDArray[np.float64] | None = None
+        self.history: list[float] = []
+        self.iteration = 0
+        self.cancelled = False
+
+    def offer(self, x: NDArray[np.float64], f: float) -> None:
+        if math.isfinite(f) and f < self.best_f:
+            self.best_f = f
+            self.best_x = np.array(x, dtype=float)
+
+    def fg(self, x: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
+        f, g = self.obj.value_and_grad(x)
+        self.offer(x, f)
+        return f, g
+
+    def step(self, f: float | None = None) -> None:
+        self.iteration += 1
+        loss = self.best_f if f is None else min(f, self.best_f)
+        self.history.append(float(loss))
+        if self.callback is not None and self.callback(self.iteration, float(loss)):
+            self.cancelled = True
+            raise _Cancelled
+
+
+def _lbfgs(tr: _Tracker, x0: NDArray[np.float64], maxiter: int) -> tuple[bool, str]:
+    from scipy.optimize import minimize
+
+    def cb(intermediate_result: Any) -> None:
+        tr.step(float(intermediate_result.fun))
+
+    res = minimize(
+        tr.fg,
+        x0,
+        jac=True,
+        method="L-BFGS-B",
+        callback=cb,
+        options={"maxiter": int(maxiter), "maxcor": 20, "ftol": 1e-12, "gtol": 1e-9},
+    )
+    ok = bool(res.success) or res.status == 1  # converged or iteration limit
+    return ok, str(res.message)
+
+
+def _local(tr: _Tracker, x0: NDArray[np.float64], budget: int, lr: float) -> str:
+    """L-BFGS with restarts from the best point after abnormal stops; Adam as the fallback."""
+    start_iter = tr.iteration
+    x = x0
+    message = ""
+    stalls = 0
+    while tr.iteration - start_iter < budget:
+        f_before = tr.best_f
+        ok, message = _lbfgs(tr, x, budget - (tr.iteration - start_iter))
+        if ok:
+            break
+        # abnormal line-search stop: restart with fresh curvature memory if it made progress
+        x = tr.best_x if tr.best_x is not None else x
+        if tr.best_f > f_before - 1e-6 * max(abs(f_before), 1e-12):
+            stalls += 1
+            if stalls >= 2:
+                remaining = budget - (tr.iteration - start_iter)
+                if remaining > 0:
+                    _adam(tr, x, remaining, lr)
+                    message += " (Adam fallback)"
+                break
+    return message
+
+
+def _adam(tr: _Tracker, x0: NDArray[np.float64], steps: int, lr: float) -> None:
+    import jax.numpy as jnp
+    import optax
+
+    opt = optax.adam(lr)
+    x = jnp.asarray(x0)
+    state = opt.init(x)
+    for _ in range(int(steps)):
+        f, g = tr.fg(np.asarray(x))
+        updates, state = opt.update(jnp.asarray(g), state, x)
+        x = optax.apply_updates(x, updates)
+        tr.step(f)
+
+
+def _cmaes(
+    tr: _Tracker, x0: NDArray[np.float64], settings: OptimizerSettings, obj: Objective
+) -> None:
+    ex = settings.extra
+    es = CMAES(
+        x0,
+        float(ex.get("cmaes_sigma", 0.3)),
+        popsize=ex.get("cmaes_popsize"),
+        seed=settings.seed,
+    )
+    for _ in range(int(ex.get("cmaes_generations", 40))):
+        xs = es.ask()
+        fs = obj.batch_value(xs)
+        es.tell(xs, fs)
+        i = int(np.argmin(fs))
+        tr.offer(xs[i], float(fs[i]))
+        tr.step()
+
+
+def optimize(
+    project: Project,
+    settings: OptimizerSettings | None = None,
+    callback: ProgressCallback | None = None,
+    *,
+    initial_theta: Any = None,
+    instrument: Instrument | None = None,
+) -> OptimizationResult:
+    """Optimise ``project.instrument`` (or a rule-of-thumb initial guess) to meet the targets.
+
+    Args:
+        project: targets, conditions, starting geometry (``None``: :func:`initial_design`).
+        settings: overrides ``project.optimizer`` when given.
+        callback: progress hook ``callback(iteration, loss) -> bool | None``; ``True`` cancels.
+        initial_theta: resume from a saved ``info["theta"]`` (also read from
+            ``settings.extra["initial_theta"]``); must match the parameterization.
+        instrument: starting geometry overriding ``project.instrument``.
+
+    Returns:
+        :class:`OptimizationResult` with the best instrument, per-note cents errors, the loss
+        history and ``info`` (``timings``, ``n_evaluations``, ``n_iterations``, ``terms``,
+        ``theta``, ``theta_names``, ``cancelled``, ``message``, ``max_abs_cents``,
+        ``within_tolerance``, ``initial_loss``, ``initial_pitch_errors_cents``).
+    """
+    from resonant.optimize.initial import initial_design
+
+    t_start = time.perf_counter()
+    settings = settings or project.optimizer
+    inst = instrument or project.instrument
+    if inst is None:
+        inst = initial_design(project.targets, conditions=project.conditions)
+    par = Parameterization(inst, project.targets, settings)
+    obj = Objective(project, par, settings)
+    theta_init = initial_theta
+    if theta_init is None:
+        theta_init = settings.extra.get("initial_theta")
+    x0 = par.theta0 if theta_init is None else np.asarray(theta_init, dtype=float)
+    if x0.shape != (par.size,):
+        raise ValueError(f"initial_theta has shape {x0.shape}, expected ({par.size},)")
+    t0 = time.perf_counter()
+    first = obj.evaluate(x0)  # compiles value+grad
+    t_compile = time.perf_counter() - t0
+    tr = _Tracker(obj, callback)
+    tr.offer(x0, first["loss"])
+    stages = [s.strip().lower() for s in settings.method.split("+") if s.strip()]
+    if settings.n_starts > 1 and "multistart" not in stages:
+        stages.insert(0, "multistart")
+    if not any(s in ("lbfgs", "adam") for s in stages):
+        stages.append("lbfgs")
+    unknown = set(stages) - {"multistart", "cmaes", "lbfgs", "adam"}
+    if unknown:
+        raise ValueError(f"unknown optimizer stage(s) {sorted(unknown)} in {settings.method!r}")
+    timings: dict[str, float] = {"setup": t0 - t_start, "compile": t_compile}
+    message = ""
+    rng = np.random.default_rng(settings.seed)
+    lr = float(settings.extra.get("adam_lr", 0.02))
+    try:
+        if par.size == 0:
+            stages = []
+        for stage in stages:
+            ts = time.perf_counter()
+            start = tr.best_x if tr.best_x is not None else x0
+            if stage == "multistart":
+                sigma = float(settings.extra.get("multistart_sigma", 0.5))
+                budget = max(10, settings.max_iterations // (2 * max(settings.n_starts, 1)))
+                for k in range(settings.n_starts):
+                    xs = start if k == 0 else start + sigma * rng.standard_normal(par.size)
+                    _lbfgs(tr, xs, budget)
+            elif stage == "cmaes":
+                _cmaes(tr, start, settings, obj)
+            elif stage == "lbfgs":
+                message = _local(tr, start, settings.max_iterations, lr)
+            elif stage == "adam":
+                _adam(tr, start, settings.max_iterations, lr)
+                message = "adam finished"
+            timings[stage] = timings.get(stage, 0.0) + time.perf_counter() - ts
+    except _Cancelled:
+        message = "cancelled"
+    best = tr.best_x if tr.best_x is not None else x0
+    final = obj.evaluate(best)
+    names = par.spec.note_names
+    cents = {n: float(c) for n, c in zip(names, final["cents"], strict=True)}
+    init_cents = {n: float(c) for n, c in zip(names, first["cents"], strict=True)}
+    finite = [abs(c) for c in cents.values() if math.isfinite(c)]
+    within = all(
+        math.isfinite(c) and abs(c) <= project.targets.tolerance(n)
+        for n, c in cents.items()
+        if n not in obj.untargeted_notes
+    )
+    timings["total"] = time.perf_counter() - t_start
+    info: dict[str, Any] = {
+        "method": "+".join(stages),
+        "message": message,
+        "cancelled": tr.cancelled,
+        "timings": timings,
+        "n_evaluations": obj.n_evaluations,
+        "n_iterations": tr.iteration,
+        "terms": final["terms"],
+        "weights": obj.weights,
+        "theta": [float(v) for v in best],
+        "theta_names": list(par.names),
+        "initial_loss": first["loss"],
+        "initial_pitch_errors_cents": init_cents,
+        "max_abs_cents": max(finite) if finite else math.nan,
+        "within_tolerance": within,
+        "untargeted_notes": obj.untargeted_notes,
+    }
+    return OptimizationResult(
+        instrument=par.instrument(best),
+        loss=final["loss"],
+        pitch_errors_cents=cents,
+        history=tr.history,
+        info=info,
+    )

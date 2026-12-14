@@ -3,16 +3,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from resonant import acoustics, optimize
+from resonant import acoustics
 from resonant.cli import main
 from resonant.physics import PhysicalConditions
-from resonant.presets import whistle_project
 
 
-def test_stubs_raise():
+def test_characteristic_impedance():
     air = PhysicalConditions().air()
-    with pytest.raises(NotImplementedError):
-        optimize.optimize(whistle_project())
     zc = acoustics.characteristic_impedance(0.00625, air)
     assert float(zc) == pytest.approx(float(air.rho_c) / (np.pi * 0.00625**2))
 

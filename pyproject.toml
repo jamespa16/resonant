@@ -75,4 +75,6 @@ disallow_incomplete_defs = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-markers = ["slow: slow tests (CAD mesh builds)"]
+markers = [
+    "slow: long-running tests (optimisation runs, JAX compilation, CAD mesh builds); deselect with -m 'not slow'",
+]
