@@ -1,33 +1,53 @@
 """CAD generation and export (Phase 4).
 
-**Interface stub.** Requires the ``cad`` extra (``uv sync --extra cad``): manifold3d, trimesh,
-build123d. Heavy imports must stay inside functions so ``import resonant.cad`` is cheap.
+Requires the ``cad`` extra (``uv sync --extra cad``): manifold3d, trimesh, build123d (STEP),
+matplotlib (PDF). Heavy imports stay inside functions so ``import resonant.cad`` is cheap.
+
+Conventions: the geometry model is in metres, **all meshes and exports are in millimetres**.
+Mesh frame: the bore axis is +X with ``x = 0`` at the excitation plane (the head/mouthpiece is at
+negative x, the foot at positive x); the "front" (azimuth 0) is +Y and azimuth increases towards
++Z.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from resonant.cad.checks import MeshReport, check_mesh
+from resonant.cad.drawing import export_pdf, export_svg, render_svg
+from resonant.cad.export import export_3mf, export_step, export_stl
+from resonant.cad.materials import MATERIALS, Material, get_material
+from resonant.cad.mesh import BuildOptions, OuterStyle, build_bore_mesh, build_solid
+from resonant.cad.mouthpiece import SOCKET_PRESETS, SocketSpec
+from resonant.cad.segment import (
+    Bed,
+    JointSpec,
+    OrientationAdvice,
+    Piece,
+    advise_orientation,
+    segment_instrument,
+)
 
-from resonant.geometry.instrument import Instrument
-
-__all__ = ["build_solid", "export_stl"]
-
-
-def build_solid(instrument: Instrument, **options: Any) -> Any:
-    """Build a watertight solid of the instrument body (bore subtracted, holes cut).
-
-    Args:
-        instrument: the geometry (SI units; convert to mm for the mesh/CAD kernel if needed,
-            and document the output unit).
-        **options: implementation-defined (resolution, segmentation, ...).
-
-    Returns:
-        A solid/mesh object (expected: ``trimesh.Trimesh`` in millimetres).
-    """
-    raise NotImplementedError("CAD generation not implemented yet (Phase 4)")
-
-
-def export_stl(instrument: Instrument, path: str | Path, **options: Any) -> Path:
-    """Build the solid and write it as an STL file (millimetres). Returns the written path."""
-    raise NotImplementedError("CAD export not implemented yet (Phase 4)")
+__all__ = [
+    "MATERIALS",
+    "SOCKET_PRESETS",
+    "Bed",
+    "BuildOptions",
+    "JointSpec",
+    "Material",
+    "MeshReport",
+    "OrientationAdvice",
+    "OuterStyle",
+    "Piece",
+    "SocketSpec",
+    "advise_orientation",
+    "build_bore_mesh",
+    "build_solid",
+    "check_mesh",
+    "export_3mf",
+    "export_pdf",
+    "export_step",
+    "export_stl",
+    "export_svg",
+    "get_material",
+    "render_svg",
+    "segment_instrument",
+]
