@@ -36,10 +36,10 @@ from resonant.geometry import (
 )
 from resonant.presets.common import (
     ChartEntry,
+    nearest_tonic,
     project_for,
     shifted_scale,
     targets_for,
-    tonic_midi,
     transposed_chart,
     wavelength_scale,
 )
@@ -48,7 +48,6 @@ from resonant.targets import TargetSpec
 from resonant.units import mm
 
 _REF_MIDI = 60  # C4
-_BASE_OCTAVE = 4
 _R_JOINT = 2.2
 _R_BELL = 9.83
 _LENGTH = 491.6
@@ -77,7 +76,7 @@ _DIA = (1.3, 3.1, 4.5, 6.6, 7.7, 8.0, 8.0)
 
 def oboe_tonic_midi(key: str = "C", octave: int | None = None) -> int:
     """Lowest note: C4 for the C oboe."""
-    return tonic_midi(key, _BASE_OCTAVE, octave)
+    return nearest_tonic(key, _REF_MIDI, octave)
 
 
 def oboe_chart(key: str = "C", octave: int | None = None) -> FingeringChart:

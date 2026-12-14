@@ -42,6 +42,15 @@ def tonic_midi(key: str, base_octave: int, octave: int | None = None) -> int:
     return (octave + 1) * 12 + pc
 
 
+def nearest_tonic(key: str, reference_midi: int, octave: int | None = None) -> int:
+    """Lowest note for ``key``: the octave closest to ``reference_midi`` unless given."""
+    pc = pitch_class(key)
+    if octave is not None:
+        return (octave + 1) * 12 + pc
+    base = reference_midi - (reference_midi % 12) + pc
+    return min((base - 12, base, base + 12), key=lambda m: abs(m - reference_midi))
+
+
 def wavelength_scale(reference_midi: int, midi: int) -> float:
     """Length scale ``f_ref / f`` (axial lengths scale with this, radii with its square root)."""
     return equal_frequency(reference_midi) / equal_frequency(midi)

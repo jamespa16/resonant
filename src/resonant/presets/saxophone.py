@@ -36,10 +36,10 @@ from resonant.geometry import (
 )
 from resonant.presets.common import (
     ChartEntry,
+    nearest_tonic,
     project_for,
     shifted_scale,
     targets_for,
-    tonic_midi,
     transposed_chart,
     wavelength_scale,
 )
@@ -48,7 +48,6 @@ from resonant.targets import TargetSpec
 from resonant.units import mm
 
 _REF_MIDI = 58  # Bb3
-_BASE_OCTAVE = 4
 _R_JOINT = 6.0
 _R_BELL = 28.0
 _LENGTH = 549.0
@@ -74,7 +73,7 @@ _DIA = (3.3, 11.9, 17.1, 21.2, 23.8, 25.5, 25.9)
 
 def sax_tonic_midi(key: str = "Bb", octave: int | None = None) -> int:
     """Lowest note: B-flat 3 for the B-flat toy."""
-    return tonic_midi(key, _BASE_OCTAVE, octave)
+    return nearest_tonic(key, _REF_MIDI, octave)
 
 
 def sax_chart(key: str = "Bb", octave: int | None = None) -> FingeringChart:

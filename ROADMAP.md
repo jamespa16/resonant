@@ -229,15 +229,21 @@ phases.
 
 ## Phase 8 — Instrument families
 
-Rough order, simplest first:
+Rough order, simplest first. Ticked entries are **presets + modelling** (rule-of-thumb
+geometry, chart, targets, project factory, `resonant new <family>`; see `docs/families.md`), not
+validated instruments:
 
-1. **Cylindrical fipple instruments**: tin whistle, simple recorder *(MVP)*
-2. Transverse flute (simple system)
-3. Cylindrical single reed (clarinet / chalumeau): the closed–open pipe, register on odd harmonics
-4. Conical single reed (saxophone family)
-5. Conical double reed (oboe/bassoon-like): the hardest to model reliably
-6. Ethnic and experimental forms: ocarina-like vessel flutes, folded bores, novel geometries
-   that only 3D printing makes possible
+- [x] **Cylindrical fipple instruments**: tin whistle, simple recorder *(MVP)*
+- [x] Transverse flute (simple system, keyless 6-hole)
+- [x] Cylindrical single reed (clarinet / chalumeau): the closed-open pipe, register on odd
+  harmonics (uncalibrated reed numbers; approximate mouthpiece volume)
+- [x] Conical single reed (saxophone family): a toy, ~7 keyed holes
+- [x] Conical double reed (oboe-like): experimental, the hardest to model reliably
+- [x] Ethnic and experimental forms: ocarina-like vessel flute (separate Helmholtz model,
+  `resonant.acoustics.helmholtz`)
+- [ ] Folded bores and novel geometries that only 3D printing makes possible: documented only
+  (the 1D model treats a bend as straight length); no `Bend` element, no 3D solver
+- [ ] Calibrate and validate any family against measured instruments (Phase 6)
 
 ---
 

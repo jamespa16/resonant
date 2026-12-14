@@ -46,10 +46,10 @@ from resonant.geometry import (
 )
 from resonant.presets.common import (
     ChartEntry,
+    nearest_tonic,
     project_for,
     shifted_scale,
     targets_for,
-    tonic_midi,
     transposed_chart,
     wavelength_scale,
 )
@@ -58,7 +58,6 @@ from resonant.targets import TargetSpec
 from resonant.units import mm
 
 _REF_MIDI = 48  # C3
-_BASE_OCTAVE = 3
 _MOUTHPIECE_VOLUME = 1.0e-5
 _R_BORE = 7.4
 _MOUTHPIECE_LENGTH = _MOUTHPIECE_VOLUME / (math.pi * mm(_R_BORE) ** 2) * 1e3  # mm, ~58
@@ -86,7 +85,7 @@ _R_BELL = 12.0
 
 def clarinet_tonic_midi(key: str = "C", octave: int | None = None) -> int:
     """Lowest sounding note: C3 for the C instrument, B-flat 2 for B-flat."""
-    return tonic_midi(key, _BASE_OCTAVE, octave)
+    return nearest_tonic(key, _REF_MIDI, octave)
 
 
 def clarinet_chart(key: str = "C", octave: int | None = None) -> FingeringChart:
