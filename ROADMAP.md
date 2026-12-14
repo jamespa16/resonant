@@ -115,18 +115,31 @@ we can start with Qt and revisit GPUI after the GUI alpha (M4) without touching 
 
 Goal: given a geometry and a fingering, compute input impedance Z(f) accurately and quickly.
 
-- [ ] Transfer matrix method (TMM) for cylinders and cones with visco-thermal wall losses
-- [ ] Tone hole models: open and closed shunt/series impedances (Keefe; Lefebvre & Scavone),
-      including the effect of chimney height and undercut
-- [ ] Radiation impedance: unflanged and flanged pipe ends, and open holes
-- [ ] Vectorize over frequencies and fingerings (`vmap`); `jit` the full evaluation
-- [ ] Extract playing frequencies:
+- [x] Transfer matrix method (TMM) for cylinders and cones with visco-thermal wall losses
+      (Zwikker–Kosten; exact spherical-wave cones, smooth as r0 → r1)
+- [x] Tone hole models: open and closed shunt/series impedances (Keefe; Lefebvre & Scavone),
+      including the effect of chimney height and undercut (plus matching volume, key pads and
+      half-holing)
+- [x] Radiation impedance: unflanged and flanged pipe ends, and open holes
+- [x] Vectorize over frequencies and fingerings (`vmap`); `jit` the full evaluation
+- [x] Extract playing frequencies:
   - Reed instruments: impedance *maxima*, with reed-compliance and embouchure corrections
   - Flutes and fipple instruments: impedance *minima* at the embouchure, with jet end corrections
-- [ ] **Validation suite**: compare against OpenWInD and published impedance curves for a
+- [x] **Validation suite**: compare against OpenWInD and published impedance curves for a
       cylinder, a cone, a simple flute and a clarinet. Set accuracy targets (e.g. resonance
       frequencies within 5 cents of the reference model)
-- [ ] Benchmarks: evaluation time per design, to set the baseline for later GPU work
+- [x] Benchmarks: evaluation time per design, to set the baseline for later GPU work
+
+Status (see `validation/REPORT.md`): with the same sub-models as OpenWInD, every resonance of
+the four reference cases is within 1.75 cents of OpenWInD 0.12.4 (target 5 cents); analytic
+cylinder/cone resonances agree to < 0.2 cents. The *default* sub-models (Lefebvre & Scavone
+2012 corrections, thick-wall hole radiation) deliberately differ from OpenWInD's by up to
+~18 cents on fundamentals; which is closer to real instruments needs measurements (Phase 7).
+The excitation-side corrections are rough: the fipple window model under-estimates the
+window end correction (the D whistle preset is predicted ~28 cents sharp on average), and the
+reed area is an assumption; both need calibration. Gradients of playing frequencies are exact
+(implicit-function step, checked against finite differences). CPU: ~4 ms per design for
+14 fingerings × 2000 frequencies, ~9 ms for 14 playing frequencies with or without gradient.
 
 ## Phase 2 — Playability and timbre predictors
 
