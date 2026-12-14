@@ -165,17 +165,17 @@ Goal: targets in, geometry out.
 
 ## Phase 4 — CAD generation and manufacturability
 
-- [ ] Generate a solid model from the geometry: bore as a revolved profile, outer body with
+- [x] Generate a solid model from the geometry: bore as a revolved profile, outer body with
       configurable wall/style, tone holes as booleans with chimneys and undercuts
-- [ ] Mouthpiece interfaces:
+- [x] Mouthpiece interfaces (generated fipple head; parametric receiver sockets with approximate, to-be-verified presets):
   - Generated fipple/windway for whistle and recorder types
   - Standard receivers/tenons for commercial clarinet and saxophone mouthpieces and reeds
-- [ ] Automatic segmentation to fit the printer bed, with joints (tenons, threads, O-ring grooves)
-- [ ] Print-aware adjustments: orientation advice, hole-shrinkage compensation per material and
+- [x] Automatic segmentation to fit the printer bed, with joints (tenons, threads, O-ring grooves)
+- [x] Print-aware adjustments: orientation advice, hole-shrinkage compensation per material and
       process (FDM vs resin), optional ream/drill-out allowance for post-processing
-- [ ] Export: STL and 3MF for printing, STEP for further CAD editing, a PDF/SVG dimensioned
+- [x] Export: STL and 3MF for printing, STEP for further CAD editing, a PDF/SVG dimensioned
       drawing and fingering chart
-- [ ] Mesh checks: watertight, manifold, minimum feature size
+- [x] Mesh checks: watertight, manifold, minimum feature size
 
 ## Phase 5 — GUI
 

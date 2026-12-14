@@ -1394,6 +1394,7 @@ audio = [
 cad = [
     { name = "build123d" },
     { name = "manifold3d" },
+    { name = "matplotlib" },
     { name = "trimesh" },
 ]
 gui = [
@@ -1416,6 +1417,7 @@ requires-dist = [
     { name = "jax", specifier = ">=0.4.35" },
     { name = "jaxlib", specifier = ">=0.4.35" },
     { name = "manifold3d", marker = "extra == 'cad'", specifier = ">=2.5" },
+    { name = "matplotlib", marker = "extra == 'cad'", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "optax", specifier = ">=0.2.3" },
     { name = "pydantic", specifier = ">=2.8" },

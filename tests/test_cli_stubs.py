@@ -4,7 +4,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from resonant import acoustics, cad, optimize
+from resonant import acoustics, optimize
 from resonant.cli import main
 from resonant.geometry import fingering_matrix, to_params
 from resonant.physics import PhysicalConditions
@@ -19,10 +19,6 @@ def test_stubs_raise():
         acoustics.input_impedance(p, fingering_matrix(w)[0], jnp.array([100.0]), air)
     with pytest.raises(NotImplementedError):
         acoustics.playing_frequencies(p, spec, fingering_matrix(w), air)
-    with pytest.raises(NotImplementedError):
-        cad.build_solid(w)
-    with pytest.raises(NotImplementedError):
-        cad.export_stl(w, "x.stl")
     with pytest.raises(NotImplementedError):
         optimize.optimize(whistle_project())
     zc = acoustics.characteristic_impedance(0.00625, air)
