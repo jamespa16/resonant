@@ -1,57 +1,71 @@
 """Inverse design (Phase 3): targets in, geometry out.
 
-**Interface stub.** :class:`OptimizerSettings` is stored in project files and is real; the
-:func:`optimize` entry point is to be implemented.
+Entry point :func:`optimize` ``(project, settings=None, callback=None) -> OptimizationResult``.
+
+Modules:
+
+* :mod:`~resonant.optimize.parameterization`: unconstrained ``theta`` <-> instrument, parameter
+  names and freezing (hand-tuning mode).
+* :mod:`~resonant.optimize.objective`: weighted loss terms and the :func:`register_term`
+  plug-in registry (contract in that module's docstring).
+* :mod:`~resonant.optimize.run`: multi-start / CMA-ES global stage, L-BFGS (Adam fallback)
+  local stage, history, cancel/resume.
+* :mod:`~resonant.optimize.initial`: rule-of-thumb designs from the targets alone.
+* :mod:`~resonant.optimize.fingerings`: default open-hole fingering charts.
+* :mod:`~resonant.optimize.sensitivity`: Jacobian in cents/mm, print-tolerance analysis,
+  post-print tuning advice.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
-
-from resonant.geometry.instrument import Instrument
+from resonant.optimize.fingerings import chart_for_notes, default_hole_names, open_hole_chart
+from resonant.optimize.initial import design_project, initial_design, whistle_tonic
+from resonant.optimize.objective import (
+    DEFAULT_WEIGHTS,
+    Objective,
+    TermFn,
+    hand_groups,
+    register_term,
+    registered_terms,
+    unregister_term,
+)
+from resonant.optimize.parameterization import Parameterization, name_matches
+from resonant.optimize.result import OptimizationResult
+from resonant.optimize.run import ProgressCallback, optimize
+from resonant.optimize.sensitivity import (
+    SensitivityReport,
+    ToleranceReport,
+    TuningSuggestion,
+    sensitivity,
+    tolerance_analysis,
+    tuning_suggestions,
+)
 from resonant.optimize.settings import OptimizerSettings
 
-if TYPE_CHECKING:
-    from resonant.project import Project
-
-__all__ = ["OptimizationResult", "OptimizerSettings", "optimize"]
-
-
-@dataclass
-class OptimizationResult:
-    """Outcome of an optimisation run.
-
-    Attributes:
-        instrument: best design found.
-        loss: final objective value.
-        pitch_errors_cents: per-note pitch error ``{note: cents}`` (predicted - target).
-        history: objective value per iteration.
-        info: optimizer-specific diagnostics.
-    """
-
-    instrument: Instrument
-    loss: float
-    pitch_errors_cents: dict[str, float] = field(default_factory=dict)
-    history: list[float] = field(default_factory=list)
-    info: dict[str, Any] = field(default_factory=dict)
-
-
-ProgressCallback = Callable[[int, float], bool | None]
-"""``callback(iteration, loss)``; returning ``True`` requests cancellation."""
-
-
-def optimize(
-    project: Project,
-    settings: OptimizerSettings | None = None,
-    callback: ProgressCallback | None = None,
-) -> OptimizationResult:
-    """Optimise ``project.instrument`` (or a preset initial guess) to meet ``project.targets``.
-
-    Args:
-        project: targets, conditions and the starting geometry.
-        settings: overrides ``project.optimizer`` when given.
-        callback: progress hook, see :data:`ProgressCallback`.
-    """
-    raise NotImplementedError("optimizer not implemented yet (Phase 3)")
+__all__ = [
+    "DEFAULT_WEIGHTS",
+    "Objective",
+    "OptimizationResult",
+    "OptimizerSettings",
+    "Parameterization",
+    "ProgressCallback",
+    "SensitivityReport",
+    "TermFn",
+    "ToleranceReport",
+    "TuningSuggestion",
+    "chart_for_notes",
+    "default_hole_names",
+    "design_project",
+    "hand_groups",
+    "initial_design",
+    "name_matches",
+    "open_hole_chart",
+    "optimize",
+    "register_term",
+    "registered_terms",
+    "sensitivity",
+    "tolerance_analysis",
+    "tuning_suggestions",
+    "unregister_term",
+    "whistle_tonic",
+]
