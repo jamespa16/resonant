@@ -53,18 +53,23 @@ def open_hole_chart(
         n_holes: number of finger holes.
         scale: scale name from :data:`resonant.pitch.SCALES`; degrees continue into the next
             octave when ``n_holes + 1`` exceeds the scale length.
-        registers: number of registers (resonances 1..registers, each an octave higher).
+        registers: number of registers (resonances 1..registers, each an octave higher). A note
+            already reachable in a lower register is not repeated.
     """
     if scale not in SCALES:
         raise ValueError(f"unknown scale {scale!r}")
     base = note_to_midi(tonic)
     steps = SCALES[scale]
     flats = uses_flats(tonic.rstrip("-0123456789"))
-    fingerings = []
+    fingerings: list[Fingering] = []
+    seen: set[int] = set()
     for res in range(1, registers + 1):
         for k in range(n_holes + 1):
             octave, deg = divmod(k, len(steps))
             midi = base + steps[deg] + 12 * octave + 12 * (res - 1)
+            if midi in seen:  # already playable in a lower register
+                continue
+            seen.add(midi)
             fingerings.append(
                 Fingering(
                     note=midi_to_note(midi, flats=flats),

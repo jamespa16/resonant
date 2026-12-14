@@ -75,3 +75,6 @@ disallow_incomplete_defs = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "slow: long-running tests (optimisation runs, JAX compilation); deselect with -m 'not slow'",
+]

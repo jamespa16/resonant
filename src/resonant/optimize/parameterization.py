@@ -95,7 +95,7 @@ def _softplus_inv(y: NDArray[np.float64]) -> NDArray[np.float64]:
 
 
 def _logit(p: NDArray[np.float64] | float) -> NDArray[np.float64]:
-    q = np.clip(np.asarray(p, dtype=float), 1e-6, 1.0 - 1e-6)
+    q = np.clip(np.asarray(p, dtype=float), 1e-12, 1.0 - 1e-12)
     return np.asarray(np.log(q / (1.0 - q)))
 
 
@@ -542,7 +542,7 @@ class Parameterization:
             base = _np_radius(
                 d["node_x0"], d["base_r0"], d["base_r1"], np.clip(d["ctrl_x0"], 0, d["len0"])
             )
-            ratio = np.clip((r_new - base) / d["off_max"], -0.999, 0.999)
+            ratio = np.clip((r_new - base) / d["off_max"], -1 + 1e-12, 1 - 1e-12)
             z[lay.i_rad : lay.i_rad + lay.n_control] = np.arctanh(ratio)
         x = np.asarray(params.hole_x, dtype=float)
         foot = length - d["m_end"]
@@ -575,7 +575,7 @@ class Parameterization:
         if len(exc):
             ok = (d["exc0"] > 0.0) & (exc > 0.0)
             safe = np.where(ok, exc, 1.0) / np.where(ok, d["exc0"], 1.0)
-            ratio = np.clip(np.log(safe) / _EXC_LOG_RANGE, -0.999, 0.999)
+            ratio = np.clip(np.log(safe) / _EXC_LOG_RANGE, -1 + 1e-12, 1 - 1e-12)
             z[lay.i_exc : lay.i_exc + len(exc)] = np.arctanh(ratio)
         return z
 
