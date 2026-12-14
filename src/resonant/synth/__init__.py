@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import warnings
 import wave
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -61,7 +62,7 @@ def _default_pressure(kind: str, instrument: Instrument) -> float:
     if kind in ("single_reed", "double_reed"):
         exc = instrument.excitation
         return 0.45 * float(exc.reed_stiffness * exc.tip_opening)  # type: ignore[union-attr]
-    return 400.0
+    return 200.0
 
 
 def _fallback_impedance(
@@ -83,6 +84,7 @@ def synthesize_note(
     blowing_pressure: float | None = None,
     impedance_fn: ImpedanceFn | None = None,
     seed: int = 0,
+    use_inertance: bool = True,
 ) -> NDArray[np.float64]:
     """Synthesize a note (by name from the instrument's fingering chart).
 
@@ -94,8 +96,10 @@ def synthesize_note(
         impedance_fn: injectable impedance ``freqs -> Z``. By default
             :func:`resonant.acoustics.input_impedance` is used; if it is not implemented a lossy
             cylinder of the length to the first open hole is used and a warning is issued.
+        use_inertance: add the window/mouth inertance (flue end correction) to jet instruments
+            (and, for the default impedance, the closed head stub); needed for correct pitch.
         blowing_pressure: Pa (mouth pressure for reeds, flue pressure for jets); model default if
-            ``None``.
+            ``None`` (for jets 200 Pa scaled in proportion to the estimated pitch, ``1 / delay``).
 
     Returns:
         Mono signal, shape ``(round(duration * sample_rate),)``, float64 in [-1, 1].
@@ -112,7 +116,15 @@ def synthesize_note(
     if impedance_fn is None:
         impedance_fn = _acoustics_impedance(instrument, fingering, air, c, rho)
     refl = reflection_function(impedance_fn, zc, float(sample_rate))
-    p_blow = _default_pressure(kind, instrument) if blowing_pressure is None else blowing_pressure
+    if blowing_pressure is not None:
+        p_blow = blowing_pressure
+    else:
+        p_blow = _default_pressure(kind, instrument)
+        if kind not in ("single_reed", "double_reed"):
+            # keep the jet in the first register: the flue speed has to rise with the pitch
+            f_est = _first_minimum(impedance_fn)
+            if f_est is not None:
+                p_blow *= float(np.clip(f_est / 600.0, 0.5, 3.0)) ** 0.9
     exc = instrument.excitation
     if kind in ("single_reed", "double_reed"):
         reed = ReedParams(
@@ -124,8 +136,48 @@ def synthesize_note(
         )
         raw = simulate_reed(refl, reed, p_blow, duration, rho=rho, seed=seed)
     else:
-        raw = simulate_jet(refl, jet_params(instrument), p_blow, duration, rho=rho, c=c, seed=seed)
+        jp = jet_params(instrument)
+        if use_inertance:
+            jp = replace(jp, inertance=window_inertance(instrument, air))
+        raw = simulate_jet(refl, jp, p_blow, duration, rho=rho, c=c, seed=seed)
     return _finish(raw, sample_rate)
+
+
+def window_inertance(instrument: Instrument, air: object) -> float:
+    """Inertance ``rho L_eff / S`` (kg/m^4) of the window / embouchure opening of a jet flute.
+
+    Uses the opening model of :func:`resonant.acoustics.excitation_impedance` (wall depth, inner
+    and outer length corrections), so that the synthesized pitch agrees with the forward model.
+    """
+    import jax.numpy as jnp
+
+    from resonant.acoustics.resonances import _opening_impedance
+    from resonant.geometry import to_params
+
+    params, spec = to_params(instrument)
+    exc = params.excitation
+    r0 = jnp.asarray(instrument.bore.radius(0.0))
+    omega = jnp.asarray(2.0 * np.pi * 600.0)
+    if spec.excitation_kind == "fipple":
+        area = exc["window_length"] * exc["window_width"]
+        depth = 0.5 * (params.outer_radius - r0)
+        extra = jnp.zeros(())
+    elif spec.excitation_kind == "air_jet":
+        area = 0.25 * jnp.pi * exc["hole_length"] * exc["hole_width"] * (1.0 - exc["lip_coverage"])
+        depth = exc["riser_height"]
+        extra = exc["lip_coverage"] * jnp.sqrt(area / jnp.pi)
+    else:
+        raise ValueError(f"{spec.excitation_kind} is not a jet excitation")
+    z = _opening_impedance(area, depth, extra, r0, params.outer_radius, omega, air)  # type: ignore[arg-type]
+    return float(jnp.imag(z) / omega)
+
+
+def _first_minimum(impedance_fn: ImpedanceFn) -> float | None:
+    """Frequency of the first upward zero crossing of ``arg Z`` (an impedance minimum), Hz."""
+    f = np.geomspace(100.0, 5000.0, 800)
+    ph = np.angle(np.asarray(impedance_fn(f), dtype=np.complex128))
+    up = np.nonzero((ph[:-1] < 0.0) & (ph[1:] >= 0.0))[0]
+    return float(f[up[0]]) if up.size else None
 
 
 def jet_params(instrument: Instrument) -> JetParams:
@@ -164,8 +216,24 @@ def _acoustics_impedance(
         # probe once so that NotImplementedError surfaces here
         acoustics.input_impedance(params, fing, jnp.asarray([100.0]), air)  # type: ignore[arg-type]
 
+        stub = {"fipple": "head_stub_length", "air_jet": "cork_distance"}.get(
+            instrument.excitation.kind
+        )
+
         def fn(freqs: NDArray[np.float64]) -> NDArray[np.complex128]:
-            z = acoustics.input_impedance(params, fing, jnp.asarray(freqs), air)  # type: ignore[arg-type]
+            f = jnp.asarray(freqs)
+            z = acoustics.input_impedance(params, fing, f, air)  # type: ignore[arg-type]
+            if stub is not None and float(params.excitation[stub]) > 0.0:
+                from resonant.acoustics.resonances import _closed_cylinder_admittance
+
+                r0 = jnp.asarray(instrument.bore.radius(0.0))
+                y = _closed_cylinder_admittance(
+                    r0,
+                    params.excitation[stub],
+                    2.0 * jnp.pi * f,
+                    air,  # type: ignore[arg-type]
+                )
+                z = 1.0 / (1.0 / z + y)
             return np.asarray(z, dtype=np.complex128)
 
         return fn
