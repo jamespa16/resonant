@@ -1,0 +1,246 @@
+# Resonant — Roadmap
+
+Resonant is a CAD tool for woodwind instruments that works backwards from sound to shape. The
+user gives musical goals such as key, range, scale, timbre and ergonomics. The system searches for
+an instrument geometry (bore profile, tone holes, mouthpiece interface) whose simulated acoustics
+meet those goals. It then exports that geometry as a model you can 3D print.
+
+```
+ targets (range, tuning, timbre, ergonomics)
+        │
+        ▼
+ ┌──────────────┐   geometry   ┌────────────────┐   impedance / pitch / spectrum
+ │  optimizer   │ ───────────▶ │ forward model  │ ─────────────────────────────┐
+ │  (inverse)   │ ◀─────────── │ (acoustics)    │                              │
+ └──────────────┘  loss + grad └────────────────┘                              │
+        │                                                                      │
+        ▼                                                                      ▼
+ ┌──────────────┐                                                   ┌──────────────────┐
+ │ CAD / export │ ──▶ STL / 3MF / STEP                              │ GUI: plots, 3D,  │
+ └──────────────┘                                                   │ audio preview    │
+                                                                    └──────────────────┘
+```
+
+---
+
+## Guiding principles
+
+1. **Build one thin version end to end first.** Get one simple instrument working from targets to
+   a printable STL before adding depth anywhere. A crude pipeline that runs is worth more than a
+   perfect solver with nothing downstream.
+2. **The forward model is the foundation.** Inverse design can only be as good as the simulation
+   underneath it. Validate the model against published data and against real printed instruments.
+3. **Make everything differentiable where possible.** Gradient-based optimization over dozens of
+   geometric parameters is far faster than black-box search. Use an autodiff framework that also
+   runs on GPU, so that "GPU later" means changing the backend, not rewriting the code.
+4. **The core is a headless library.** The GUI, CLI and scripts are all clients of the same API,
+   and every design can be reproduced from a plain-text project file.
+5. **Treat physical measurements as data.** Printed prototypes are measured, and the measurements
+   are used to calibrate the model.
+
+---
+
+## Technology choices
+
+Decided: **Qt desktop app** for the GUI, **MIT licence** for the project. The rest is proposed, to
+confirm in Phase 0.
+
+| Concern | Proposal | Rationale |
+|---|---|---|
+| Core language | Python | Strong scientific ecosystem; fast iteration on physics |
+| Numerics / autodiff / GPU | **JAX** | `jit` and `vmap` for batched frequency sweeps, `grad` for optimization, same code on CPU and GPU |
+| Optimization | optax / jaxopt, plus SciPy for constrained solves; CMA-ES for global search | Mix of local gradient methods and global multi-start |
+| Geometry / CAD | build123d or CadQuery (OpenCascade) | Real B-rep solids, STEP export, booleans for tone holes |
+| Mesh export | trimesh / manifold3d | Fast, watertight STL/3MF output |
+| GUI | **PySide6 (Qt)** + pyqtgraph + VTK/pyvista 3D view | Decided. Native desktop app, good plotting, embedded 3D viewport |
+| Audio preview | sounddevice | Play synthesized tones |
+| Project format | TOML/JSON with a versioned schema (pydantic) | Readable, diffable, reproducible |
+| Testing | pytest + reference datasets | Regression tests against known instruments |
+
+Stretch option: a **GPUI** (Rust, GPU-rendered) frontend. It would be faster and more polished,
+but it means writing the UI in Rust and calling the Python core through a process boundary
+(e.g. a local RPC server) or PyO3 bindings. Because the core is a headless library (principle 4),
+we can start with Qt and revisit GPUI after the GUI alpha (M4) without touching the physics code.
+
+---
+
+## Prior art to study and benchmark against
+
+- **OpenWInD** (Inria): open-source Python toolbox for wind-instrument impedance computation and
+  inverse bore reconstruction. This is the main reference for validating our forward model.
+- **WWIDesigner**: Java tool that optimizes flutes, whistles and Native American flutes. Its scope
+  is close to our first instrument, so it is a useful baseline.
+- Literature: Keefe (tone hole matrices), Lefebvre & Scavone (refined tone hole models), Levine &
+  Schwinger / Silva et al. (radiation impedance), Benade (tone hole lattice cutoff and timbre),
+  Chaigne & Kergomard, *Acoustics of Musical Instruments* (general reference), and Fletcher &
+  Rossing.
+
+---
+
+## Phase 0 — Foundations
+
+- [x] Decide GUI toolkit (Qt) and licence (MIT)
+- [ ] Confirm the remaining technology choices above; set up packaging (`pyproject.toml`), linting,
+      type checking and CI
+- [ ] Define the **geometry data model**:
+  - Bore: piecewise segments (cylinder, cone, spline), radius as a function of axial position
+  - Tone holes: axial position, diameter, chimney height, undercut, angle, pad/key or open-finger
+  - Mouthpiece/excitation interface: fipple/labium, air-jet embouchure, single reed, double reed
+  - Fingering chart: per-note open/closed state for each hole
+- [ ] Define the **target specification** schema: key/tonic, note list or range, temperament and
+      reference pitch, tolerances in cents, timbre descriptors, ergonomic constraints
+- [ ] Conventions: SI units internally, mm in the UI, plus the physical constants (air temperature
+      and humidity, which set sound speed and losses)
+- [ ] Project file format with versioning
+
+## Phase 1 — Forward acoustic model (1D, frequency domain)
+
+Goal: given a geometry and a fingering, compute input impedance Z(f) accurately and quickly.
+
+- [ ] Transfer matrix method (TMM) for cylinders and cones with visco-thermal wall losses
+- [ ] Tone hole models: open and closed shunt/series impedances (Keefe; Lefebvre & Scavone),
+      including the effect of chimney height and undercut
+- [ ] Radiation impedance: unflanged and flanged pipe ends, and open holes
+- [ ] Vectorize over frequencies and fingerings (`vmap`); `jit` the full evaluation
+- [ ] Extract playing frequencies:
+  - Reed instruments: impedance *maxima*, with reed-compliance and embouchure corrections
+  - Flutes and fipple instruments: impedance *minima* at the embouchure, with jet end corrections
+- [ ] **Validation suite**: compare against OpenWInD and published impedance curves for a
+      cylinder, a cone, a simple flute and a clarinet. Set accuracy targets (e.g. resonance
+      frequencies within 5 cents of the reference model)
+- [ ] Benchmarks: evaluation time per design, to set the baseline for later GPU work
+
+## Phase 2 — Playability and timbre predictors
+
+Goal: turn "timbre" and "plays well" into quantities we can compute and optimize.
+
+- [ ] Harmonicity metrics: how well the higher impedance peaks align with integer multiples of the
+      fundamental (this drives response, stability and spectral richness)
+- [ ] Impedance peak heights and Q factors (relate to ease of playing and dynamic range)
+- [ ] Tone hole lattice cutoff frequency (Benade), the main lever on brightness
+- [ ] Register/octave behaviour: second-register tuning and register hole placement
+- [ ] **Time-domain excitation models** for audio synthesis and spectral prediction:
+  - Single reed: nonlinear reed + reflection function / digital waveguide
+  - Air jet: jet-drive model for flutes and recorders
+  - Use them to predict spectral centroid and harmonic content, and to let the user listen to a design
+- [ ] Map user-facing timbre controls (e.g. "dark ↔ bright", "pure ↔ reedy", "free ↔ resistant")
+      onto these metrics. **Research risk:** this mapping will need iteration and listening tests.
+
+## Phase 3 — Inverse design (optimization)
+
+Goal: targets in, geometry out.
+
+- [ ] Parameterization: bore control points, hole positions, diameters and chimney heights,
+      with reparameterization so that constraints are smooth (e.g. ordered hole positions)
+- [ ] Objective function, as a weighted sum of:
+  - Pitch error per fingering, in cents (first and second registers)
+  - Harmonicity and timbre metric errors against the targets
+  - Regularizers: smooth bore, uniform hole sizes where possible
+- [ ] Constraints:
+  - Ergonomics: finger reach and spacing, hand size presets, hole diameters that a fingertip covers
+  - Manufacturing: minimum wall thickness, maximum overhang, bed size (forces segmentation)
+- [ ] Optimizer stack: multi-start or CMA-ES global search → gradient refinement (L-BFGS/Adam)
+- [ ] Sensitivity analysis: which parameters most affect tuning; tolerance to print error
+- [ ] Fingering system design: start with simple open-hole systems; add cross-fingerings,
+      half-holing and keyed holes later
+- [ ] Hand-tuning mode: lock some parameters and re-optimize the rest
+
+## Phase 4 — CAD generation and manufacturability
+
+- [ ] Generate a solid model from the geometry: bore as a revolved profile, outer body with
+      configurable wall/style, tone holes as booleans with chimneys and undercuts
+- [ ] Mouthpiece interfaces:
+  - Generated fipple/windway for whistle and recorder types
+  - Standard receivers/tenons for commercial clarinet and saxophone mouthpieces and reeds
+- [ ] Automatic segmentation to fit the printer bed, with joints (tenons, threads, O-ring grooves)
+- [ ] Print-aware adjustments: orientation advice, hole-shrinkage compensation per material and
+      process (FDM vs resin), optional ream/drill-out allowance for post-processing
+- [ ] Export: STL and 3MF for printing, STEP for further CAD editing, a PDF/SVG dimensioned
+      drawing and fingering chart
+- [ ] Mesh checks: watertight, manifold, minimum feature size
+
+## Phase 5 — GUI
+
+The first GUI ships once Phases 1–4 can design a simple instrument. It grows alongside the later
+phases.
+
+- [ ] Target editor: instrument type, key, range, temperament, timbre sliders, hand-size preset
+- [ ] Live plots: Z(f) per fingering, tuning deviation in cents per note, harmonicity
+- [ ] 3D viewport of the instrument; bore cross-section view
+- [ ] Optimization runner with progress, a convergence plot and cancel/resume
+- [ ] Manual editing of any parameter, with the acoustics updating live (needs a fast forward model)
+- [ ] Compare designs side by side; version history of a project
+- [ ] Audio preview of synthesized notes
+- [ ] Export dialog: format, segmentation and print settings
+
+## Phase 6 — Physical validation loop
+
+- [ ] Reference prototype: print a designed whistle/recorder and measure its pitches against the
+      prediction with a tuner/spectrum analyzer
+- [ ] Impedance measurement rig (optional, high value): a simple impedance head or multi-microphone
+      method, to compare Z(f) directly
+- [ ] Calibration: fit model corrections (effective wall roughness and losses of printed surfaces,
+      end-correction fudge factors) to the measurements
+- [ ] Material and process database: PLA, PETG, resin; layer heights; observed losses and shrinkage
+- [ ] Publish validation results with each release
+
+## Phase 7 — GPU acceleration and higher-fidelity simulation
+
+- [ ] Batched TMM on GPU: evaluate thousands of candidate designs × fingerings × frequencies at
+      once, for global search and live GUI updates
+- [ ] Population-based optimizers running fully on GPU
+- [ ] Higher-fidelity solvers for places where the 1D model breaks down: 3D FEM/BEM or lattice-
+      Boltzmann/FDTD for tone hole interactions, bends and crooks, fipple and mouthpiece geometry,
+      and large holes relative to the bore
+- [ ] Multi-fidelity optimization: search with the 1D model, correct with sparse 3D solves, and
+      optionally train a learned surrogate model on the 3D results
+- [ ] Time-domain aeroacoustics for jet/edge-tone instruments (long-term research)
+
+## Phase 8 — Instrument families
+
+Rough order, simplest first:
+
+1. **Cylindrical fipple instruments**: tin whistle, simple recorder *(MVP)*
+2. Transverse flute (simple system)
+3. Cylindrical single reed (clarinet / chalumeau): the closed–open pipe, register on odd harmonics
+4. Conical single reed (saxophone family)
+5. Conical double reed (oboe/bassoon-like): the hardest to model reliably
+6. Ethnic and experimental forms: ocarina-like vessel flutes, folded bores, novel geometries
+   that only 3D printing makes possible
+
+---
+
+## Milestones
+
+| Milestone | Definition of done |
+|---|---|
+| **M0: Skeleton** | Repo, CI, geometry and target schema, project file round-trip |
+| **M1: Forward model** | TMM with tone holes and radiation matches OpenWInD reference cases within tolerance |
+| **M2: First design** | CLI: "6-hole whistle in D" → optimized geometry → watertight STL |
+| **M3: First print** | A printed whistle plays its full scale within ±10 cents of the design |
+| **M4: GUI alpha** | Design, inspect, tweak and export the whistle entirely in the GUI |
+| **M5: Timbre** | Timbre sliders produce measurably and audibly different printed instruments |
+| **M6: Reeds** | Clarinet-type instrument with a commercial mouthpiece, designed and validated |
+| **M7: GPU** | Batched GPU evaluation gives ≥50× speedup over CPU for global search |
+| **M8: Hi-fi** | 3D solver integrated; multi-fidelity design of conical instruments |
+
+---
+
+## Key risks and open questions
+
+- **Model vs reality gap.** Printed bores are rough and porous, and players vary. Mitigation:
+  Phase 6 calibration, conservative tolerances, a post-print tuning workflow (e.g. guidance on
+  which holes to enlarge).
+- **Defining timbre.** "Timbre" has no single physical quantity. Start with proxies we can defend
+  (cutoff frequency, harmonicity, spectral centroid) and check them with listening tests.
+- **Non-convex optimization.** Many local minima, especially with cross-fingerings. Mitigation:
+  multi-start, global search, good initial guesses from rule-of-thumb designs.
+- **Excitation modelling.** Reed and jet physics are nonlinear and depend on the player. Keep the
+  design objectives mostly passive (based on impedance), and use the excitation models for
+  prediction and preview.
+- **Scope creep.** Each instrument family is a research project of its own. Finish the whistle
+  end to end before expanding.
+- **Licensing.** The project is MIT. Check that reference code and datasets we reuse are
+  compatible: Qt via PySide6 is LGPL, which is fine for a dynamically linked dependency; GPL code
+  (check OpenWInD's and WWIDesigner's licences before copying anything) can be used for
+  benchmarking and validation, but must not be copied into the codebase.
