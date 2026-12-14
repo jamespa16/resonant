@@ -1,0 +1,42 @@
+# Acoustic properties of print materials/processes (extends resonant.cad.materials, which
+# holds the geometric hole-shrink compensation).
+#
+# provenance:
+#   "unmeasured" - a placeholder estimate with no measurement behind it. Treat as "1.0, but
+#                  expect more loss than the smooth-wall model"; fit your own profile.
+#   "typical"    - a value reported by several builders / in the literature (none yet).
+#   "measured"   - fitted from measurements with `resonant calibrate fit` and copied here.
+#
+# loss_multiplier is the effective multiplier on visco-thermal wall losses (see
+# resonant.calibration.profile). 1.0 is the model's default (smooth wall).
+#
+# Add your own entries (or override these) in ~/.config/resonant/materials.toml
+# ($RESONANT_CONFIG_DIR/materials.toml); same format.
+
+[materials.PLA]
+process = "FDM"
+loss_multiplier = 1.2
+provenance = "unmeasured"
+roughness_note = "Layer lines along the bore (vertical prints) or a stair-stepped bore (horizontal). Ra of several tens of micrometres at 0.2 mm layers; smoother at 0.1 mm."
+default_profile = "PLA-default"
+
+[materials.PETG]
+process = "FDM"
+loss_multiplier = 1.2
+provenance = "unmeasured"
+roughness_note = "Similar to PLA; stringing can leave blobs inside the bore and holes."
+default_profile = "PETG-default"
+
+[materials.ABS]
+process = "FDM"
+loss_multiplier = 1.2
+provenance = "unmeasured"
+roughness_note = "Similar to PLA; acetone vapour smoothing reduces roughness but changes dimensions."
+default_profile = "ABS-default"
+
+[materials.RESIN]
+process = "SLA"
+loss_multiplier = 1.05
+provenance = "unmeasured"
+roughness_note = "Smooth walls (Ra of a few micrometres) but the bore must be washed of uncured resin; layer lines are very fine."
+default_profile = "RESIN-default"

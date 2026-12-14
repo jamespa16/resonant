@@ -118,14 +118,18 @@ def _opening_impedance(
     outer_radius: Array,
     omega: Array,
     air: AirProperties,
+    scale: Array | float = 1.0,
 ) -> Array:
-    """Series impedance of a window / embouchure opening (see module docstring)."""
+    """Series impedance of a window / embouchure opening (see module docstring).
+
+    ``scale`` multiplies the end corrections (inner + radiation) of the opening.
+    """
     re = jnp.sqrt(area / jnp.pi)
     k0 = omega / air.c
     corr = hole_corrections(re, bore_radius, depth, k0 * bore_radius)
     ratio = jnp.clip(re / outer_radius, 1e-6, 1.0)
     t_r = re * (0.8216 - 0.47 * ratio**0.8) + extra_outer
-    l_eff = depth + corr.inner + t_r
+    l_eff = depth + scale * (corr.inner + t_r)
     resistance = jnp.real(radiation_impedance(re, omega, air, "flanged"))
     return 1j * omega * air.rho * l_eff / area + resistance
 
@@ -147,13 +151,22 @@ def excitation_impedance(
     air: AirProperties,
     *,
     model: AcousticModel = DEFAULT_MODEL,
+    hole_correction_scale: Array | float = 1.0,
+    excitation_scale: Array | float = 1.0,
 ) -> Array:
     """Impedance ``Z_load`` seen by the sound source, ``(N, H)`` x ``(F,)`` -> ``(N, F)``.
+
+    Calibration hooks (both default to ``1.0`` = unchanged, traced and differentiable):
+    ``hole_correction_scale`` multiplies the tone-hole length corrections;
+    ``excitation_scale`` multiplies the window / embouchure end corrections (fipple, air jet)
+    or the mouthpiece volume and reed volume (reeds).
 
     For flutes/fipples the playing frequencies are near minima of ``|Z_load|``; for reeds near
     maxima. See the module docstring for the models.
     """
-    zin = input_impedance_batch(params, fingerings, freqs, air, model=model)
+    zin = input_impedance_batch(
+        params, fingerings, freqs, air, model=model, hole_correction_scale=hole_correction_scale
+    )
     omega = 2.0 * jnp.pi * jnp.asarray(freqs, dtype=float)
     exc = params.excitation
     r0 = bore_radius_at(params, 0.0)
@@ -171,17 +184,19 @@ def excitation_impedance(
             extra = exc["lip_coverage"] * jnp.sqrt(area / jnp.pi)
             cavity = exc["cork_distance"]
         y_cav = _closed_cylinder_admittance(r0, cavity, omega, air)
-        z_open = _opening_impedance(area, depth, extra, r0, params.outer_radius, omega, air)
+        z_open = _opening_impedance(
+            area, depth, extra, r0, params.outer_radius, omega, air, excitation_scale
+        )
         return z_open + 1.0 / (1.0 / zin + y_cav)
     if kind == "single_reed":
-        length = exc["mouthpiece_volume"] / (jnp.pi * r0**2)
+        length = excitation_scale * exc["mouthpiece_volume"] / (jnp.pi * r0**2)
         a, b, c, d = cylinder_matrix(r0, length, omega, air)
         z = (a * zin + b) / (c * zin + d)
         return 1.0 / (1.0 / z + _reed_admittance(params, omega, air))
     if kind == "double_reed":
         a, b, c, d = frustum_matrix(exc["staple_tip_radius"], r0, exc["staple_length"], omega, air)
         z = (a * zin + b) / (c * zin + d)
-        y_vol = 1j * omega * exc["reed_volume"] / (air.rho * air.c**2)
+        y_vol = 1j * omega * excitation_scale * exc["reed_volume"] / (air.rho * air.c**2)
         return 1.0 / (1.0 / z + y_vol + _reed_admittance(params, omega, air))
     raise ValueError(f"unknown excitation kind {kind!r}")
 
@@ -273,13 +288,24 @@ def _playing_frequencies(
     grid: tuple[float, float],
     grid_size: int,
     model: AcousticModel,
+    hole_correction_scale: Array,
+    excitation_scale: Array,
 ) -> Array:
     n = fingerings.shape[0]
 
     def zfun(f: Array) -> Array:
         # f: (N, M) -> impedance per fingering at its own frequencies (vmapped per row).
         return jax.vmap(
-            lambda fi, fr: excitation_impedance(params, spec, fi[None, :], fr, air, model=model)[0]
+            lambda fi, fr: excitation_impedance(
+                params,
+                spec,
+                fi[None, :],
+                fr,
+                air,
+                model=model,
+                hole_correction_scale=hole_correction_scale,
+                excitation_scale=excitation_scale,
+            )[0]
         )(fingerings, f)
 
     return find_resonances(zfun, n, resonances, spec.sounds_at, grid=grid, grid_size=grid_size)
@@ -295,6 +321,8 @@ def playing_frequencies(
     grid: tuple[float, float] = DEFAULT_GRID,
     grid_size: int = DEFAULT_GRID_SIZE,
     model: AcousticModel = DEFAULT_MODEL,
+    hole_correction_scale: Array | float = 1.0,
+    excitation_scale: Array | float = 1.0,
 ) -> Array:
     """Predicted sounding frequency of each fingering (jit-compiled, differentiable).
 
@@ -312,6 +340,10 @@ def playing_frequencies(
         grid: ``(f_min, f_max)`` search range, Hz.
         grid_size: number of log-spaced search points.
         model: static sub-model selection.
+        hole_correction_scale: calibration hook, multiplier on the tone-hole length
+            corrections (traced; ``1.0`` = unchanged).
+        excitation_scale: calibration hook, multiplier on the window / embouchure end
+            corrections or reed / mouthpiece volumes (traced; ``1.0`` = unchanged).
 
     Returns:
         ``(N,)`` float64 frequencies in Hz, differentiable w.r.t. ``params`` (NaN if the
@@ -324,5 +356,16 @@ def playing_frequencies(
         res = jnp.asarray(spec.resonances, dtype=int)
     else:
         res = jnp.asarray(resonances, dtype=int)
-    out: Array = _playing_frequencies(params, spec, fing, air, res, grid, grid_size, model)
+    out: Array = _playing_frequencies(
+        params,
+        spec,
+        fing,
+        air,
+        res,
+        grid,
+        grid_size,
+        model,
+        jnp.asarray(hole_correction_scale, dtype=float),
+        jnp.asarray(excitation_scale, dtype=float),
+    )
     return out

@@ -68,11 +68,13 @@ def input_impedance_batch(
     air: AirProperties,
     *,
     model: AcousticModel = DEFAULT_MODEL,
+    hole_correction_scale: Array | float = 1.0,
 ) -> Array:
     """Input impedance for a batch of fingerings, ``(N, H)`` -> ``(N, F)`` complex.
 
     Fingering-independent work (bore pieces, chimney matrices, radiation) is shared across the
-    batch. See :func:`input_impedance` for conventions.
+    batch. See :func:`input_impedance` for conventions. ``hole_correction_scale`` multiplies
+    the tone-hole length corrections (calibration hook, default ``1.0`` = unchanged).
     """
     fing = jnp.atleast_2d(jnp.asarray(fingerings, dtype=float))
     omega = 2.0 * jnp.pi * jnp.asarray(freqs, dtype=float)
@@ -101,6 +103,7 @@ def input_impedance_batch(
             omega=omega,
             air=air,
             model=model,
+            correction_scale=hole_correction_scale,
         )  # (N, H, F)
         # Move the hole axis first for gathering: (H, N, F).
         holes = tuple(jnp.moveaxis(m, 1, 0) for m in (ha, hb, hc, hd))
@@ -144,6 +147,7 @@ def input_impedance(
     air: AirProperties,
     *,
     model: AcousticModel = DEFAULT_MODEL,
+    hole_correction_scale: Array | float = 1.0,
 ) -> Array:
     """Input impedance of the air column seen from the excitation plane ``x = 0``.
 
@@ -164,9 +168,14 @@ def input_impedance(
     Returns:
         ``(F,)`` complex128 array of acoustic impedance, Pa·s/m^3.
     """
-    return input_impedance_batch(params, jnp.asarray(fingering)[None, :], freqs, air, model=model)[
-        0
-    ]
+    return input_impedance_batch(
+        params,
+        jnp.asarray(fingering)[None, :],
+        freqs,
+        air,
+        model=model,
+        hole_correction_scale=hole_correction_scale,
+    )[0]
 
 
 def impedance_batch(

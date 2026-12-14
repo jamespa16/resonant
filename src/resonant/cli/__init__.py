@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from resonant import __version__
 
 #: Modules under ``resonant.cli`` that register sub-commands (in help order).
-COMMAND_MODULES: list[str] = ["new", "show", "analyze", "export", "play"]
+COMMAND_MODULES: list[str] = ["new", "show", "analyze", "export", "play", "measure", "calibrate"]
 
 
 def build_parser() -> argparse.ArgumentParser:

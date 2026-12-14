@@ -30,12 +30,20 @@ from resonant.targets import TargetSpec
 
 #: Current project schema version. Bump it and add a migration when the schema changes
 #: incompatibly.
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
 
 #: ``MIGRATIONS[n]`` upgrades a raw dict from schema version ``n`` to ``n + 1``.
 MIGRATIONS: dict[int, Migration] = {}
+
+
+def _v1_to_v2(data: dict[str, Any]) -> dict[str, Any]:
+    """v2 adds the optional ``calibration`` profile name (absent = uncalibrated model)."""
+    return data
+
+
+MIGRATIONS[1] = _v1_to_v2
 
 
 def _now() -> str:
@@ -65,6 +73,10 @@ class Project(BaseModel):
     instrument: Instrument | None = None
     conditions: PhysicalConditions = Field(default_factory=PhysicalConditions)
     optimizer: OptimizerSettings = Field(default_factory=OptimizerSettings)
+    calibration: str | None = Field(
+        None,
+        description="Name of a calibration profile (resonant.calibration) applied by analyze",
+    )
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-compatible dict without ``None`` values."""
