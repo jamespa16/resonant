@@ -1,24 +1,17 @@
 from __future__ import annotations
 
-import jax.numpy as jnp
 import numpy as np
 import pytest
 
 from resonant import acoustics, cad, optimize, synth
 from resonant.cli import main
-from resonant.geometry import fingering_matrix, to_params
 from resonant.physics import PhysicalConditions
 from resonant.presets import whistle, whistle_project
 
 
 def test_stubs_raise():
     w = whistle()
-    p, spec = to_params(w)
     air = PhysicalConditions().air()
-    with pytest.raises(NotImplementedError):
-        acoustics.input_impedance(p, fingering_matrix(w)[0], jnp.array([100.0]), air)
-    with pytest.raises(NotImplementedError):
-        acoustics.playing_frequencies(p, spec, fingering_matrix(w), air)
     with pytest.raises(NotImplementedError):
         cad.build_solid(w)
     with pytest.raises(NotImplementedError):
