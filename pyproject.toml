@@ -29,9 +29,15 @@ audio = ["sounddevice>=0.5"]
 
 [project.scripts]
 resonant = "resonant.cli:main"
+resonant-gui = "resonant.gui.app:main"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.7", "mypy>=1.13"]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.7",
+    "mypy>=1.13",
+    "pytest-qt>=4.5.0",
+]
 
 [build-system]
 requires = ["hatchling>=1.26"]

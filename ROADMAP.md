@@ -195,14 +195,14 @@ Goal: targets in, geometry out.
 The first GUI ships once Phases 1–4 can design a simple instrument. It grows alongside the later
 phases.
 
-- [ ] Target editor: instrument type, key, range, temperament, timbre sliders, hand-size preset
-- [ ] Live plots: Z(f) per fingering, tuning deviation in cents per note, harmonicity
-- [ ] 3D viewport of the instrument; bore cross-section view
-- [ ] Optimization runner with progress, a convergence plot and cancel/resume
-- [ ] Manual editing of any parameter, with the acoustics updating live (needs a fast forward model)
-- [ ] Compare designs side by side; version history of a project
-- [ ] Audio preview of synthesized notes
-- [ ] Export dialog: format, segmentation and print settings
+- [x] Target editor: instrument type, key, range, temperament, timbre sliders, hand-size preset
+- [x] Live plots: Z(f) per fingering, tuning deviation in cents per note, harmonicity
+- [x] 3D viewport of the instrument; bore cross-section view
+- [x] Optimization runner with progress, a convergence plot and cancel/resume
+- [x] Manual editing of any parameter, with the acoustics updating live (needs a fast forward model)
+- [x] Compare designs side by side; version history of a project
+- [x] Audio preview of synthesized notes
+- [x] Export dialog: format, segmentation and print settings
 
 ## Phase 6 — Physical validation loop
 
