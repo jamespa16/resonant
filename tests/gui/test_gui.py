@@ -102,14 +102,16 @@ def test_save_open_recent_and_history(window, tmp_path):
     assert not window.model.dirty
 
 
-def test_compare_overlay(ready):
+def test_compare_overlay(ready, qtbot):
     w = ready
     cp = w.compare_panel
     cp.take_snapshot()
     w.geometry_panel.hole_table.item(2, 2).setText("4.0")
     cp.combo_a.setCurrentIndex(1)
     cp.combo_b.setCurrentIndex(0)
-    cp.update_overlay()
+    before = cp.n_overlays
+    cp.update_overlay()  # returns at once; the comparison is computed in a worker thread
+    qtbot.waitUntil(lambda: cp.n_overlays > before, timeout=120_000)
     assert len(cp.overlay_data) == 2
     assert cp.overlay_data[0][1] != cp.overlay_data[1][1]
     cp.list.setCurrentRow(0)
@@ -307,3 +309,39 @@ def test_view3d_builds_mesh(window, qtbot, monkeypatch):
         pytest.skip(f"3D interactor unavailable offscreen: {v.status.text()}")
     v.close_plotter()
     assert Qt is not None
+
+
+def test_compare_never_blocks_gui_thread(ready, qtbot):
+    """Regression: an edit while the JAX lock is busy (live analysis, optimizer) used to freeze
+    the window because the compare panel ran the forward model on the GUI thread."""
+    import threading
+    import time
+
+    from resonant.gui.compute import JAX_LOCK
+
+    w = ready
+    cp = w.compare_panel
+    cp.combo_a.setCurrentIndex(0)
+    cp.combo_b.setCurrentIndex(0)
+    release = threading.Event()
+    held = threading.Event()
+
+    def hog() -> None:
+        with JAX_LOCK:
+            held.set()
+            release.wait(30)
+
+    t = threading.Thread(target=hog)
+    t.start()
+    held.wait(5)
+    try:
+        w.geometry_panel.hole_table.item(1, 2).setText("5.5")
+        before = cp.n_overlays
+        t0 = time.perf_counter()
+        cp.update_overlay()
+        assert time.perf_counter() - t0 < 0.5
+        assert cp.n_overlays == before  # still waiting for the lock, in the worker
+    finally:
+        release.set()
+        t.join()
+    qtbot.waitUntil(lambda: cp.n_overlays > before, timeout=120_000)

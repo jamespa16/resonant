@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         self.optimize_panel.wait()
         self.service.wait()
         self.audio_panel.wait()
+        self.compare_panel.wait()
         self.view3d.wait()
         self.view3d.close_plotter()
 
