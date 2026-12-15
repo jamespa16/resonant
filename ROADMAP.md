@@ -237,15 +237,31 @@ phases.
 
 ## Phase 7 — GPU acceleration and higher-fidelity simulation
 
-- [ ] Batched TMM on GPU: evaluate thousands of candidate designs × fingerings × frequencies at
-      once, for global search and live GUI updates
-- [ ] Population-based optimizers running fully on GPU
-- [ ] Higher-fidelity solvers for places where the 1D model breaks down: 3D FEM/BEM or lattice-
-      Boltzmann/FDTD for tone hole interactions, bends and crooks, fipple and mouthpiece geometry,
-      and large holes relative to the bore
-- [ ] Multi-fidelity optimization: search with the 1D model, correct with sparse 3D solves, and
-      optionally train a learned surrogate model on the 3D results
-- [ ] Time-domain aeroacoustics for jet/edge-tone instruments (long-term research)
+- [x] Batched TMM on GPU: evaluate thousands of candidate designs × fingerings × frequencies at
+      once, for global search and live GUI updates *(`resonant.acoustics.batch`:
+      `playing_frequencies_batch`, `impedance_batch_designs`, chunking, device and precision
+      options; optional `gpu` extra = `jax[cuda13]`, works on the RTX 5090 / sm_120 here. Batch
+      of 8192 designs: ~750 designs/s in float64 (10x one CPU process), ~19000 in float32
+      (250x); see `validation/GPU_REPORT.md`. GUI single-design path unchanged on CPU, and its
+      impedance sweep is faster on GPU; `RESONANT_PLATFORM=cpu|gpu` forces a platform)*
+- [x] Population-based optimizers running fully on GPU *(jitted CMA-ES and differential
+      evolution with `lax.scan` over blocks of generations, `resonant.optimize.jaxpop`; enabled
+      with `extra["cmaes_backend"] = "jax"|"auto"`, `"de"` stage; the default NumPy CMA-ES still
+      evaluates its population on the default device; optional float32 exploration stage)*
+- [~] Higher-fidelity solvers for places where the 1D model breaks down *(framework only:
+      `resonant.hifi.HighFidelitySolver` protocol, a synthetic hi-fi test double, and a small
+      2D axisymmetric FDTD of a plain tube validated against the 1D open-pipe resonances to
+      ~20 cents; NO 3D FEM/BEM/LBM yet. Plan and licences in `docs/hifi.md`)*
+- [x] Multi-fidelity optimization: search with the 1D model, correct with sparse solves, and
+      optionally train a learned surrogate model on the results *(MLP residual surrogate +
+      `register_term`-compatible corrected pitch term; demonstrated only against the synthetic
+      hi-fi (29 -> 2 cents RMS), not against any real 3D solver or measurement)*
+- [ ] Time-domain aeroacoustics for jet/edge-tone instruments (long-term research; only
+      discussed in `docs/hifi.md`)
+
+**M7 status (honest):** the >= 50x global-search target is met in float32 (measured 340x for
+CMA-ES, 250x for batched evaluation, pitch error vs float64 0.0005 cents) but NOT in float64
+(8-10x) on this consumer GPU because of its 1/64 FP64 rate. float64 stays the default.
 
 ## Phase 8 — Instrument families
 
@@ -278,7 +294,7 @@ validated instruments:
 | **M4: GUI alpha** | Design, inspect, tweak and export the whistle entirely in the GUI |
 | **M5: Timbre** | Timbre sliders produce measurably and audibly different printed instruments |
 | **M6: Reeds** | Clarinet-type instrument with a commercial mouthpiece, designed and validated |
-| **M7: GPU** | Batched GPU evaluation gives ≥50× speedup over CPU for global search |
+| **M7: GPU** | Batched GPU evaluation gives ≥50× speedup over CPU for global search *(met in float32 only; ~10× in float64 on an RTX 5090, see `validation/GPU_REPORT.md`)* |
 | **M8: Hi-fi** | 3D solver integrated; multi-fidelity design of conical instruments |
 
 ---

@@ -26,6 +26,8 @@ dependencies = [
 cad = ["manifold3d>=2.5", "trimesh>=4.4", "build123d>=0.8", "matplotlib>=3.8"]
 gui = ["pyside6>=6.7", "pyqtgraph>=0.13.7", "pyvista>=0.44", "pyvistaqt>=0.11"]
 audio = ["sounddevice>=0.5"]
+# NVIDIA GPU (CUDA 13 wheels; Blackwell sm_120 needs CUDA >= 12.8). CI stays CPU-only.
+gpu = ["jax[cuda13]>=0.4.35"]
 
 [project.scripts]
 resonant = "resonant.cli:main"
@@ -61,6 +63,7 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # allow unicode (e.g. Greek letters) in
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["B018", "PT018"]
+"validation/**" = ["E501", "F541"]
 
 [tool.mypy]
 python_version = "3.12"

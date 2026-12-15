@@ -8,6 +8,13 @@ Stages are selected by ``settings.method``, a ``"+"``-joined list:
 * ``"cmaes"``: CMA-ES from the current best (``extra["cmaes_sigma"]`` 0.3,
   ``extra["cmaes_generations"]`` 40, ``extra["cmaes_popsize"]``); the population is evaluated
   with ``jax.vmap`` over designs.
+* ``"de"``: jitted differential evolution (same budget keys as CMA-ES; ``extra["cmaes_popsize"]``
+  default 10 n). With ``extra["cmaes_backend"] = "jax"`` (or ``"auto"``: when JAX's default
+  device is a GPU) CMA-ES runs as blocks of ``extra["cmaes_block"]`` (10) generations under
+  ``lax.scan``; progress callbacks then fire after each block. ``extra["cmaes_precision"] =
+  "float32"`` runs that population stage in single precision (about 20x faster on consumer GPUs
+  whose float64 rate is 1/64; the loss is only used for ranking, and the best point is
+  re-evaluated in float64 by the local stages that follow).
 * ``"lbfgs"`` (default local stage): SciPy L-BFGS-B on the jitted JAX value-and-gradient, with
   Adam (optax) as a fallback when L-BFGS stops abnormally without converging.
 * ``"adam"``: Adam only (``extra["adam_lr"]``, 0.02).
@@ -22,11 +29,14 @@ again (its instrument is the new starting point).
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 from numpy.typing import NDArray
 
@@ -137,10 +147,68 @@ def _adam(tr: _Tracker, x0: NDArray[np.float64], steps: int, lr: float) -> None:
         tr.step(f)
 
 
+def _pop_jax(
+    tr: _Tracker,
+    x0: NDArray[np.float64],
+    settings: OptimizerSettings,
+    obj: Objective,
+    kind: str,
+) -> None:
+    """CMA-ES / DE in jitted blocks of generations on the default device."""
+    from resonant.optimize.jaxpop import cmaes_blocks, de_blocks
+
+    ex = settings.extra
+    run = cmaes_blocks if kind == "cmaes" else de_blocks
+    gens = int(ex.get("cmaes_generations", 40))
+    fn, args = obj.batch_fn()
+    f32 = str(ex.get("cmaes_precision", "float64")) == "float32"
+    ctx = jax.enable_x64(False) if f32 else contextlib.nullcontext()
+    with ctx:
+        if f32:  # explore in float32 (fast on consumer GPUs); later local stages stay float64
+            args = jax.tree.map(
+                lambda a: (
+                    jnp.asarray(a, dtype=jnp.float32)
+                    if jnp.issubdtype(jnp.asarray(a).dtype, jnp.floating)
+                    else a
+                ),
+                args,
+            )
+        for best_x, best_f, hist in run(
+            fn,
+            args,
+            x0,
+            float(ex.get("cmaes_sigma", 0.3)),
+            popsize=ex.get("cmaes_popsize"),
+            generations=gens,
+            block=int(ex.get("cmaes_block", 10)),
+            seed=settings.seed,
+        ):
+            lam = ex.get("cmaes_popsize") or (
+                4 + int(3 * math.log(max(len(x0), 1))) if kind == "cmaes" else 10 * len(x0)
+            )
+            obj.n_evaluations += len(hist) * int(lam)
+            tr.offer(best_x, best_f)
+            for h in hist:
+                tr.step(h)
+
+
+def _use_jax_pop(settings: OptimizerSettings) -> bool:
+    """``extra["cmaes_backend"]``: ``"numpy"`` (default), ``"jax"`` or ``"auto"`` (jax on GPU)."""
+    mode = str(settings.extra.get("cmaes_backend", "numpy"))
+    if mode == "auto":
+        import jax
+
+        return jax.default_backend() != "cpu"
+    return mode == "jax"
+
+
 def _cmaes(
     tr: _Tracker, x0: NDArray[np.float64], settings: OptimizerSettings, obj: Objective
 ) -> None:
     ex = settings.extra
+    if _use_jax_pop(settings):
+        _pop_jax(tr, x0, settings, obj, "cmaes")
+        return
     es = CMAES(
         x0,
         float(ex.get("cmaes_sigma", 0.3)),
@@ -206,7 +274,7 @@ def optimize(
         stages.insert(0, "multistart")
     if not any(s in ("lbfgs", "adam") for s in stages):
         stages.append("lbfgs")
-    unknown = set(stages) - {"multistart", "cmaes", "lbfgs", "adam"}
+    unknown = set(stages) - {"multistart", "cmaes", "de", "lbfgs", "adam"}
     if unknown:
         raise ValueError(f"unknown optimizer stage(s) {sorted(unknown)} in {settings.method!r}")
     timings: dict[str, float] = {"setup": t0 - t_start, "compile": t_compile}
@@ -227,6 +295,8 @@ def optimize(
                     _lbfgs(tr, xs, budget)
             elif stage == "cmaes":
                 _cmaes(tr, start, settings, obj)
+            elif stage == "de":
+                _pop_jax(tr, start, settings, obj, "de")
             elif stage == "lbfgs":
                 message = _local(tr, start, settings.max_iterations, lr)
             elif stage == "adam":

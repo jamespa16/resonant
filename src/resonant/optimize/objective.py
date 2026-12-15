@@ -290,6 +290,16 @@ def _batch_value(
     return jnp.where(jnp.isfinite(vals), vals, 1e12)
 
 
+@dataclass(frozen=True)
+class _BatchFn:
+    layout: Layout
+    cfg: _Config
+
+    def __call__(self, thetas: Array, args: Any) -> Array:
+        out: Array = _batch_value(thetas, args[0], args[1], self.layout, self.cfg)
+        return out
+
+
 class Objective:
     """The objective of one optimisation problem (wraps cached jitted functions).
 
@@ -399,6 +409,16 @@ class Objective:
         )
         self.n_evaluations += int(np.shape(thetas)[0])
         return np.asarray(vals, dtype=float)
+
+    def batch_fn(self) -> tuple[Callable[[Array, Any], Array], Any]:
+        """``(fn, args)`` for a *jittable* population objective: ``fn(thetas, args) -> (P,)``.
+
+        Unlike :meth:`batch_value` it stays on the device and can be embedded in a larger jitted
+        program (see :mod:`resonant.optimize.jaxpop`). ``fn`` compares equal across objectives
+        with the same layout and configuration (so it is a cache-friendly static ``jit``
+        argument) and ``args`` carries the arrays.
+        """
+        return _BatchFn(self.layout, self.cfg), (self.par.data, self.odata)
 
     def cents(self, theta: Any) -> dict[str, float]:
         """Per-note pitch error in cents (NaN for a missing resonance or no target)."""

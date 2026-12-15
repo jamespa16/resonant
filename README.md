@@ -17,6 +17,7 @@ uv sync                    # core + dev tools
 uv sync --extra cad        # + manifold3d, trimesh, build123d
 uv sync --extra gui        # + PySide6, pyqtgraph, pyvista/pyvistaqt
 uv sync --extra audio      # + sounddevice (needs the system PortAudio library)
+uv sync --extra gpu        # + CUDA 13 JAX (NVIDIA GPU, incl. Blackwell); see validation/GPU_REPORT.md
 uv sync --all-extras
 ```
 

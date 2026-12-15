@@ -29,6 +29,12 @@ from __future__ import annotations
 from jax import Array
 from jax.typing import ArrayLike
 
+from resonant.acoustics.batch import (
+    impedance_batch_designs,
+    playing_frequencies_batch,
+    stack_params,
+    unstack_params,
+)
 from resonant.acoustics.model import DEFAULT_MODEL, AcousticModel
 from resonant.acoustics.resonances import (
     excitation_impedance,
@@ -45,9 +51,13 @@ __all__ = [
     "excitation_impedance",
     "find_resonances",
     "impedance_batch",
+    "impedance_batch_designs",
     "input_impedance",
     "input_impedance_batch",
     "playing_frequencies",
+    "playing_frequencies_batch",
+    "stack_params",
+    "unstack_params",
 ]
 
 
