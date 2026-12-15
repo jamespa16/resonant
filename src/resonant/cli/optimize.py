@@ -24,6 +24,21 @@ def register(sub: Any) -> None:
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--chimneys", action="store_true", help="also optimise chimney heights")
     p.add_argument("--excitation", action="store_true", help="also optimise the excitation")
+    fing = p.add_mutually_exclusive_group()
+    fing.add_argument(
+        "--design-fingerings",
+        dest="design_fingerings",
+        action="store_const",
+        const=True,
+        help="let the optimizer choose the fingering chart for the target notes",
+    )
+    fing.add_argument(
+        "--fixed-fingerings",
+        dest="design_fingerings",
+        action="store_const",
+        const=False,
+        help="keep the project's fingering chart as it is",
+    )
     p.add_argument("--out", "-o", type=Path, default=None, help="output (default: in place)")
     p.add_argument("--stl", type=Path, default=None, help="also export a watertight STL here")
     p.add_argument("--quiet", "-q", action="store_true")
@@ -51,6 +66,8 @@ def run(args: argparse.Namespace) -> int:
         upd["optimize_chimneys"] = True
     if args.excitation:
         upd["optimize_excitation"] = True
+    if args.design_fingerings is not None:
+        upd["design_fingerings"] = args.design_fingerings
     settings = project.optimizer.model_validate({**project.optimizer.model_dump(), **upd})
     result = optimize(project, settings, progress_printer(args.quiet))
     project = project.model_copy(update={"instrument": result.instrument, "optimizer": settings})

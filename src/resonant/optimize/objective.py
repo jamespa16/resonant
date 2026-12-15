@@ -42,6 +42,7 @@ Pluggable terms
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Callable
@@ -55,6 +56,7 @@ import numpy as np
 from jax import Array
 
 from resonant.acoustics import playing_frequencies
+from resonant.geometry.fingering import FingeringChart
 from resonant.geometry.flat import InstrumentParams, InstrumentSpec, fingering_matrix
 from resonant.optimize.parameterization import (
     Layout,
@@ -172,6 +174,10 @@ class _Config:
     pitch_loss: str
     hands: tuple[tuple[int, ...], ...]
     web_pairs: tuple[tuple[int, int], ...]
+    #: spec handed to pluggable terms when a chart override is active (else the layout spec)
+    term_spec: InstrumentSpec | None = None
+    #: resonances come from ``odata`` (chart override) instead of the static spec
+    dynamic_resonances: bool = False
 
 
 def _smooth_abs(x: Array, eps: float = 1e-3) -> Array:
@@ -212,7 +218,13 @@ def _terms(
     w = dict(cfg.weights)
     out: dict[str, Array] = {}
     # --- pitch
-    freqs = playing_frequencies(params, spec, odata["fingerings"], air)
+    freqs = playing_frequencies(
+        params,
+        spec,
+        odata["fingerings"],
+        air,
+        resonances=odata["resonances"] if cfg.dynamic_resonances else None,
+    )
     target = odata["target"]
     mask = odata["mask"]
     out["pitch"], cents = pitch_loss(freqs, target, odata["tol"], mask, cfg.pitch_loss)
@@ -250,7 +262,8 @@ def _terms(
     out["manufacturing"] = manu
     # --- pluggable
     for name, fn, _ in cfg.extra_terms:
-        val = jnp.asarray(fn(params, spec, cfg.project.project, air), dtype=float).reshape(())
+        tspec = cfg.term_spec or spec
+        val = jnp.asarray(fn(params, tspec, cfg.project.project, air), dtype=float).reshape(())
         ok = jnp.isfinite(val)
         out[name] = jnp.where(ok, jnp.where(ok, val, 0.0), MISSING_NOTE_COST)
     weights = {**w, **{n: wt for n, _, wt in cfg.extra_terms}}
@@ -307,6 +320,10 @@ class Objective:
         project: targets, conditions (and the project handed to pluggable terms).
         par: the parameterization.
         settings: weights and ``extra`` options (see the module docstring).
+        chart: fingering chart overriding the instrument's, with the same notes in the same
+            order (patterns and resonances may differ). Patterns and resonances are passed as
+            data, so objectives that differ only by chart share one compilation (unless
+            pluggable terms are active: they see the chart through their static ``spec``).
     """
 
     def __init__(
@@ -314,11 +331,23 @@ class Objective:
         project: Project,
         par: Parameterization,
         settings: OptimizerSettings | None = None,
+        *,
+        chart: FingeringChart | None = None,
     ) -> None:
         settings = settings or OptimizerSettings()
         self.par = par
         self.project = project
         spec = par.spec
+        chart_spec = spec
+        if chart is not None:
+            if tuple(chart.note_names) != spec.note_names:
+                raise ValueError("chart notes must match the instrument chart, in order")
+            chart_spec = dataclasses.replace(
+                spec,
+                patterns=tuple(f.pattern for f in chart.fingerings),
+                resonances=tuple(f.resonance for f in chart.fingerings),
+            )
+        self.chart_spec = chart_spec
         targets = target_frequencies(project.targets)
         missing = [n for n in spec.note_names if n not in targets]
         self.untargeted_notes = missing
@@ -329,7 +358,8 @@ class Objective:
         ex = settings.extra
         self.odata: dict[str, Any] = {
             "air": project.conditions.air(),
-            "fingerings": fingering_matrix(spec),
+            "fingerings": fingering_matrix(chart_spec),
+            "resonances": jnp.asarray(chart_spec.resonances, dtype=int),
             "target": jnp.asarray(np.where(mask > 0, tgt, 1.0)),
             "mask": jnp.asarray(mask),
             "tol": jnp.asarray(tol),
@@ -368,6 +398,8 @@ class Objective:
             pitch_loss=str(ex.get("pitch_loss", "squared")),
             hands=hand_groups(spec),
             web_pairs=tuple(web_pairs),
+            term_spec=chart_spec if extra_terms and chart_spec != spec else None,
+            dynamic_resonances=chart is not None,
         )
         self.weights = {**dict(self.cfg.weights), **{n: w for n, _, w in extra_terms}}
         self.n_evaluations = 0

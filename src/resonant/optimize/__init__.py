@@ -11,14 +11,20 @@ Modules:
 * :mod:`~resonant.optimize.run`: multi-start / CMA-ES global stage, L-BFGS (Adam fallback)
   local stage, history, cancel/resume.
 * :mod:`~resonant.optimize.initial`: rule-of-thumb designs from the targets alone.
-* :mod:`~resonant.optimize.fingerings`: default open-hole fingering charts.
+* :mod:`~resonant.optimize.fingerings`: default open-hole fingering charts, and the fingering
+  search the optimizer uses to choose the chart itself (``settings.design_fingerings``).
 * :mod:`~resonant.optimize.sensitivity`: Jacobian in cents/mm, print-tolerance analysis,
   post-print tuning advice.
 """
 
 from __future__ import annotations
 
-from resonant.optimize.fingerings import chart_for_notes, default_hole_names, open_hole_chart
+from resonant.optimize.fingerings import (
+    chart_for_notes,
+    default_hole_names,
+    design_chart,
+    open_hole_chart,
+)
 from resonant.optimize.initial import design_project, initial_design, whistle_tonic
 from resonant.optimize.objective import (
     DEFAULT_WEIGHTS,
@@ -56,6 +62,7 @@ __all__ = [
     "TuningSuggestion",
     "chart_for_notes",
     "default_hole_names",
+    "design_chart",
     "design_project",
     "hand_groups",
     "initial_design",

@@ -49,6 +49,7 @@ from resonant.optimize.result import OptimizationResult
 from resonant.optimize.settings import OptimizerSettings, resolve_method
 
 if TYPE_CHECKING:
+    from resonant.geometry.fingering import Fingering, FingeringChart
     from resonant.geometry.instrument import Instrument
     from resonant.project import Project
 
@@ -73,6 +74,14 @@ class _Tracker:
         self.history: list[float] = []
         self.iteration = 0
         self.cancelled = False
+
+    def best(self) -> NDArray[np.float64] | None:
+        """Best point so far (a method, so callers re-read it after a stage)."""
+        return self.best_x
+
+    def stopped(self) -> bool:
+        """Whether the callback cancelled (a method, so callers re-read it after a stage)."""
+        return self.cancelled
 
     def offer(self, x: NDArray[np.float64], f: float) -> None:
         if math.isfinite(f) and f < self.best_f:
@@ -258,8 +267,13 @@ def optimize(
     if inst is None:
         inst = initial_design(project.targets, conditions=project.conditions)
     _sync_timbre_term(project)
+    design = settings.design_fingerings and inst.n_holes > 0
+    start_chart = inst.fingerings
+    if design:  # seed: charted fingerings where they exist, a search on this geometry elsewhere
+        inst = inst.model_copy(update={"fingerings": _propose_chart(inst, project, settings)})
     par = Parameterization(inst, project.targets, settings)
-    obj = Objective(project, par, settings)
+    # with design on, the chart is data from the start so later charts reuse the compilation
+    obj = Objective(project, par, settings, chart=inst.fingerings if design else None)
     theta_init = initial_theta
     if theta_init is None:
         theta_init = settings.extra.get("initial_theta")
@@ -308,6 +322,18 @@ def optimize(
     except _Cancelled:
         message = "cancelled"
     best = tr.best_x if tr.best_x is not None else x0
+    chart = inst.fingerings
+    rounds: list[dict[str, Any]] = []
+    n_eval_extra = 0
+    n_eval_base = obj.n_evaluations
+    if design and not tr.cancelled and par.size > 0:
+        ts = time.perf_counter()
+        best, chart, obj, rounds, n_eval_extra = _design_fingerings(
+            tr, project, settings, par, obj, best, lr
+        )
+        timings["fingerings"] = time.perf_counter() - ts
+        if tr.stopped():
+            message = "cancelled"
     final = obj.evaluate(best)
     names = par.spec.note_names
     cents = {n: float(c) for n, c in zip(names, final["cents"], strict=True)}
@@ -324,7 +350,7 @@ def optimize(
         "message": message,
         "cancelled": tr.cancelled,
         "timings": timings,
-        "n_evaluations": obj.n_evaluations,
+        "n_evaluations": n_eval_base + n_eval_extra,
         "n_iterations": tr.iteration,
         "terms": final["terms"],
         "weights": obj.weights,
@@ -336,13 +362,127 @@ def optimize(
         "within_tolerance": within,
         "untargeted_notes": obj.untargeted_notes,
     }
+    if design:
+        before = {f.note: (f.pattern, f.resonance) for f in start_chart.fingerings}
+        info["fingering_rounds"] = rounds
+        info["fingerings_changed"] = [
+            f.note for f in chart.fingerings if before.get(f.note) != (f.pattern, f.resonance)
+        ]
     return OptimizationResult(
-        instrument=par.instrument(best),
+        instrument=par.instrument(best).model_copy(update={"fingerings": chart}),
         loss=final["loss"],
         pitch_errors_cents=cents,
         history=tr.history,
         info=info,
     )
+
+
+def _propose_chart(
+    inst: Instrument, project: Project, settings: OptimizerSettings, *, keep_charted: bool = True
+) -> FingeringChart:
+    """:func:`design_chart` with the ``extra["fingering_*"]`` options.
+
+    ``keep_charted`` keeps every charted target note as it is (the seed chart only searches for
+    notes the chart lacks); otherwise only ``extra["fixed_fingerings"]`` are kept.
+    """
+    from resonant.optimize.fingerings import design_chart
+
+    ex = settings.extra
+    keep = set(ex.get("fixed_fingerings", ()))
+    if keep_charted:
+        keep |= set(inst.fingerings.note_names)
+    max_res = ex.get("fingering_max_resonance")
+    return design_chart(
+        inst,
+        project.targets,
+        project.conditions,
+        complexity_weight=float(ex.get("fingering_complexity_weight", 1.0)),
+        max_resonance=None if max_res is None else int(max_res),
+        max_forks=int(ex.get("fingering_max_forks", 2)),
+        half_holes=bool(ex.get("fingering_half_holes", True)),
+        keep=sorted(keep),
+    )
+
+
+def _fkey(f: Fingering) -> tuple[str, int]:
+    return f.pattern.replace("|", "").replace(" ", ""), f.resonance
+
+
+def _design_fingerings(
+    tr: _Tracker,
+    project: Project,
+    settings: OptimizerSettings,
+    par: Parameterization,
+    obj: Objective,
+    x: NDArray[np.float64],
+    lr: float,
+) -> tuple[NDArray[np.float64], FingeringChart, Objective, list[dict[str, Any]], int]:
+    """Alternate fingering search and local geometry refinement (``design_fingerings``).
+
+    Each round proposes the best chart for the current geometry (:func:`_propose_chart`),
+    refines the geometry for it with the local stage, and accepts it when the score
+    ``loss + w_pitch * complexity_weight * mean complexity`` drops. It stops at the first
+    rejected or already-seen proposal, or on cancellation (keeping the last accepted chart).
+    All objectives share ``par``'s layout, so changing the chart does not recompile.
+
+    Returns:
+        ``(theta, chart, objective, rounds, evaluations)``: the accepted design, its chart and
+        objective, one record per round, and the evaluations spent in the rounds.
+    """
+    from resonant.optimize.fingerings import chart_complexity
+
+    ex = settings.extra
+    cw = float(ex.get("fingering_complexity_weight", 1.0))
+    w_pitch = float(obj.weights.get("pitch", 1.0))
+    n_rounds = int(ex.get("fingering_rounds", 4))
+    budget = int(ex.get("fingering_iterations", max(50, settings.max_iterations // 2)))
+    targeted = [n for n in par.spec.note_names if n not in obj.untargeted_notes]
+
+    def penalty(c: FingeringChart) -> float:
+        return w_pitch * cw * chart_complexity(c, targeted)
+
+    chart = par.instrument(x).fingerings
+    loss = tr.best_f
+    seen = {tuple(map(_fkey, chart.fingerings))}
+    rounds: list[dict[str, Any]] = []
+    n_eval = 0
+    for _ in range(n_rounds):
+        geom = par.instrument(x).model_copy(update={"fingerings": chart})
+        prop = _propose_chart(geom, project, settings, keep_charted=False)
+        k = tuple(map(_fkey, prop.fingerings))
+        if k in seen:
+            break
+        seen.add(k)
+        new = Objective(project, par, settings, chart=prop)
+        tr.obj, tr.best_f, tr.best_x = new, math.inf, None
+        try:
+            tr.offer(x, new.evaluate(x)["loss"])
+            _local(tr, x, budget, lr)
+        except _Cancelled:
+            pass
+        finally:
+            n_eval += new.n_evaluations
+        bx = tr.best()
+        if tr.stopped() or bx is None:
+            break
+        accepted = tr.best_f + penalty(prop) < loss + penalty(chart)
+        rounds.append(
+            {
+                "changes": [
+                    f"{a.note}: {a.pattern} r{a.resonance} -> {b.pattern} r{b.resonance}"
+                    for a, b in zip(chart.fingerings, prop.fingerings, strict=True)
+                    if _fkey(a) != _fkey(b)
+                ],
+                "loss": tr.best_f,
+                "complexity": chart_complexity(prop, targeted),
+                "accepted": accepted,
+            }
+        )
+        if not accepted:
+            break
+        x, chart, obj, loss = bx, prop, new, tr.best_f
+    tr.obj, tr.best_f, tr.best_x = obj, loss, x
+    return x, chart, obj, rounds, n_eval
 
 
 def _sync_timbre_term(project: Project) -> None:

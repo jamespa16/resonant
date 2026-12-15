@@ -34,6 +34,11 @@ def register(sub: Any) -> None:
     )
     p.add_argument("--starts", type=int, default=1, help="multi-start count")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument(
+        "--fixed-fingerings",
+        action="store_true",
+        help="keep the default open-hole chart instead of letting the optimizer choose it",
+    )
     p.add_argument("--quiet", "-q", action="store_true", help="no progress output")
     p.add_argument("-f", "--force", action="store_true", help="overwrite existing files")
     p.set_defaults(func=run)
@@ -74,6 +79,9 @@ def print_result(project: Project, result: OptimizationResult) -> None:
         "  holes (mm):  "
         + ", ".join(f"{h.name} @{h.position * 1e3:.1f} Ø{h.diameter * 1e3:.2f}" for h in inst.holes)
     )
+    changed = info.get("fingerings_changed")
+    if changed:
+        print(f"  fingerings chosen by the optimizer for: {', '.join(changed)}")
     if info.get("cancelled"):
         print("  (cancelled: best design so far)")
 
@@ -110,7 +118,11 @@ def run(args: argparse.Namespace) -> int:
         **{**targets.model_dump(), "ergonomics": Ergonomics(hand_size=args.hand).model_dump()}
     )
     settings = OptimizerSettings(
-        method=args.method, max_iterations=args.iterations, n_starts=args.starts, seed=args.seed
+        method=args.method,
+        max_iterations=args.iterations,
+        n_starts=args.starts,
+        seed=args.seed,
+        design_fingerings=not args.fixed_fingerings,
     )
     project = Project(
         metadata=Metadata(

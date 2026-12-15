@@ -179,8 +179,11 @@ Goal: targets in, geometry out.
 - [x] Sensitivity analysis: which parameters most affect tuning; tolerance to print error
       (plus post-print tuning advice: which holes to enlarge, how much to trim the foot)
 - [ ] Fingering system design: start with simple open-hole systems; add cross-fingerings,
-      half-holing and keyed holes later (open-hole chart generator done; cross-fingerings and
-      half-holing work when written in the chart; keyed holes not designed)
+      half-holing and keyed holes later (open-hole chart generator done; the optimizer designs
+      the chart by default (`OptimizerSettings.design_fingerings`): it searches open/closed,
+      forked, half-holed and overblown patterns per note and alternates with geometry
+      refinement, preferring simple fingerings; keyed holes not designed; a half-hole is a
+      fixed 50 % opening, while players shade it to pitch)
 - [x] Hand-tuning mode: lock some parameters and re-optimize the rest (`frozen` patterns,
       `resonant optimize --freeze`)
 

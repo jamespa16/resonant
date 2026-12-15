@@ -30,7 +30,7 @@ from resonant.targets import TargetSpec
 
 #: Current project schema version. Bump it and add a migration when the schema changes
 #: incompatibly.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
 
@@ -44,6 +44,21 @@ def _v1_to_v2(data: dict[str, Any]) -> dict[str, Any]:
 
 
 MIGRATIONS[1] = _v1_to_v2
+
+
+def _v2_to_v3(data: dict[str, Any]) -> dict[str, Any]:
+    """v3 adds ``optimizer.design_fingerings`` (default on: the optimizer chooses the chart).
+
+    Older files were written with a hand-chosen chart, so they keep it: the flag is set off
+    unless the file already gives it.
+    """
+    opt = dict(data.get("optimizer") or {})
+    opt.setdefault("design_fingerings", False)
+    data["optimizer"] = opt
+    return data
+
+
+MIGRATIONS[2] = _v2_to_v3
 
 
 def _now() -> str:

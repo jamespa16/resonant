@@ -7,6 +7,7 @@ from typing import Any
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QHBoxLayout,
     QLabel,
     QListWidget,
@@ -100,6 +101,12 @@ class OptimizePanel(QWidget):
         self.max_iter = QSpinBox()
         self.max_iter.setRange(1, 100000)
         self.max_iter.setValue(model.project.optimizer.max_iterations)
+        self.design_fingerings = QCheckBox("Optimizer chooses the fingering chart")
+        self.design_fingerings.setToolTip(
+            "Search fingerings (cross-fingerings, half-holes, registers) for every target note "
+            "together with the geometry. Unchecked: keep the chart from the Fingerings tab."
+        )
+        self.design_fingerings.setChecked(model.project.optimizer.design_fingerings)
         self.freeze = QListWidget()
         self.freeze.setMaximumHeight(110)
         self.start_btn = QPushButton("Start")
@@ -124,6 +131,7 @@ class OptimizePanel(QWidget):
         it.addStretch(1)
         lay = QVBoxLayout(self)
         lay.addLayout(it)
+        lay.addWidget(self.design_fingerings)
         lay.addWidget(QLabel("Frozen parameters (checked = held fixed)"))
         lay.addWidget(self.freeze)
         lay.addLayout(row)
@@ -182,10 +190,15 @@ class OptimizePanel(QWidget):
         self.accept_btn.setEnabled(not run and self.last_result is not None)
         self.max_iter.setEnabled(not run)
         self.freeze.setEnabled(not run)
+        self.design_fingerings.setEnabled(not run)
 
     def settings(self) -> Any:
         return self.model.project.optimizer.model_copy(
-            update={"max_iterations": self.max_iter.value(), "frozen": self.frozen()}
+            update={
+                "max_iterations": self.max_iter.value(),
+                "frozen": self.frozen(),
+                "design_fingerings": self.design_fingerings.isChecked(),
+            }
         )
 
     def start(self, keep_history: bool = False) -> None:
@@ -255,6 +268,16 @@ class OptimizePanel(QWidget):
                 "pitch errors (cents): " + ", ".join(f"{n} {e:+.1f}" for n, e in errs.items())
             )
         info = getattr(result, "info", {}) or {}
+        changed = set(info.get("fingerings_changed") or ())
+        if changed:
+            lines.append(
+                "fingerings chosen by the optimizer: "
+                + ", ".join(
+                    f"{f.note} {f.pattern}" + (f" (r{f.resonance})" if f.resonance > 1 else "")
+                    for f in result.instrument.fingerings.fingerings
+                    if f.note in changed
+                )
+            )
         if info:
             lines.append("info: " + ", ".join(f"{k}={v}" for k, v in info.items()))
         self.report.setPlainText("\n".join(lines))

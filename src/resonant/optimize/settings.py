@@ -31,6 +31,14 @@ class OptimizerSettings(BaseModel):
         optimize_excitation: also optimise the numeric excitation fields (default off).
         bore_control_points: number of bore radius control points.
         bore_radius_range: bound of the radius offsets as a fraction of the smallest radius.
+        design_fingerings: let the optimizer choose the fingering chart for the target notes
+            (see :func:`resonant.optimize.fingerings.design_chart`) instead of keeping the
+            instrument's chart. Tuned by ``extra`` keys: ``fingering_complexity_weight`` (1.0:
+            one fork or half-hole costs as much as one note at the tolerance edge),
+            ``fingering_rounds`` (4), ``fingering_iterations`` (local iterations per round,
+            default ``max(50, max_iterations // 2)``), ``fingering_half_holes`` (True),
+            ``fingering_max_forks`` (2), ``fingering_max_resonance`` (automatic) and
+            ``fixed_fingerings`` (notes whose charted fingering is kept).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -45,6 +53,7 @@ class OptimizerSettings(BaseModel):
     optimize_excitation: bool = False
     bore_control_points: int = Field(5, ge=2, le=64)
     bore_radius_range: float = Field(0.25, gt=0.0, lt=0.9)
+    design_fingerings: bool = True
 
 
 #: Global-search defaults used by ``method="auto"`` on a GPU. Keys already present in

@@ -335,7 +335,7 @@ def test_project_calibration_field_and_migration(proj, tmp_path):
     assert "calibration" not in d  # None is omitted
     d["schema_version"] = 1
     out = migrate(d)
-    assert out["schema_version"] == SCHEMA_VERSION == 2
+    assert out["schema_version"] == SCHEMA_VERSION == 3
     assert Project.model_validate(out).calibration is None
     p2 = proj.model_copy(update={"calibration": "PLA-default"})
     path = tmp_path / "p.toml"
