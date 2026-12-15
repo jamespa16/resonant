@@ -165,10 +165,11 @@ Goal: targets in, geometry out.
 - [x] Parameterization: bore control points, hole positions, diameters and chimney heights,
       with reparameterization so that constraints are smooth (e.g. ordered hole positions)
       (`resonant.optimize.parameterization`)
-- [ ] Objective function, as a weighted sum of:
+- [x] Objective function, as a weighted sum of:
   - [x] Pitch error per fingering, in cents (first and second registers)
-  - [ ] Harmonicity and timbre metric errors against the targets (plug-in point ready:
-        `resonant.optimize.register_term`; terms come with the metrics work)
+  - [x] Harmonicity and timbre metric errors against the targets (`resonant.metrics.timbre_loss`,
+        added automatically through `register_term` when a timbre slider is away from neutral;
+        the mapping itself is an uncalibrated heuristic, see Phase 2)
   - [x] Regularizers: smooth bore, uniform hole sizes where possible
 - [ ] Constraints:
   - [x] Ergonomics: finger reach and spacing, hand size presets, hole diameters that a fingertip covers
