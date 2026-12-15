@@ -49,7 +49,7 @@ def _adjacent_open_pairs(fingering: NDArray[np.float64]) -> list[tuple[int, int]
     return list(itertools.pairwise(idx))
 
 
-def lattice_cutoff(params: InstrumentParams, fingerings: Array, air: AirProperties) -> Array:
+def lattice_cutoff(params: InstrumentParams, fingerings: ArrayLike, air: AirProperties) -> Array:
     """Analytic Benade cutoff (Hz) of each fingering, ``(N,)``; NaN without two open holes.
 
     ``fingerings`` must be concrete (not traced); ``params`` may be traced.

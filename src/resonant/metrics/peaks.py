@@ -28,6 +28,7 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 from jax import Array
+from jax.typing import ArrayLike
 
 from resonant.acoustics.model import DEFAULT_MODEL, AcousticModel
 from resonant.acoustics.resonances import (
@@ -125,7 +126,7 @@ def _impedance_peaks(
 def impedance_peaks(
     params: InstrumentParams,
     spec: InstrumentSpec,
-    fingerings: Array,
+    fingerings: ArrayLike,
     air: AirProperties,
     *,
     n_peaks: int = 5,

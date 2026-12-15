@@ -38,9 +38,11 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import Array
+from jax.typing import ArrayLike
 
 from resonant.geometry.flat import InstrumentParams, InstrumentSpec, fingering_matrix, to_params
 from resonant.metrics.cutoff import lattice_cutoff
@@ -109,7 +111,7 @@ def _nanmean(x: Array) -> Array:
 def timbre_features(
     params: InstrumentParams,
     spec: InstrumentSpec,
-    fingerings: Array,
+    fingerings: ArrayLike,
     air: AirProperties,
     *,
     series: Series = "all",
@@ -181,11 +183,12 @@ def timbre_loss(params: InstrumentParams, spec: Any, project: Any, air: AirPrope
         spec = to_params(inst)[1]
     series = default_series(inst)
     idx = [i for i, r in enumerate(spec.resonances) if r == 1]
-    fing = np.asarray(fingering_matrix(spec))[idx]
+    with jax.ensure_compile_time_eval():  # spec is static: keep this concrete under jit
+        fing = np.asarray(fingering_matrix(spec))[idx]
     names = [spec.note_names[i] for i in idx]
     freqs = target_frequencies(project.targets)
     f_top = max((freqs[n] for n in names if n in freqs), default=None)
-    feat = timbre_features(params, spec, jnp.asarray(fing), air, series=series, f_top=f_top)
+    feat = timbre_features(params, spec, fing, air, series=series, f_top=f_top)
     loss = (
         _term(feat.cutoff_log2, tgt.cutoff_log2, SPAN_CUTOFF_LOG2)
         + 0.5 * _term(feat.tilt, tgt.tilt, SPAN_TILT)
@@ -207,7 +210,7 @@ def register_with_optimizer() -> bool:
         register = getattr(optimize, "register_term", None)
         if register is None:
             return False
-        register("timbre", timbre_loss)
+        register("timbre", timbre_loss, replace=True)
     except (ImportError, AttributeError):
         return False
     return True

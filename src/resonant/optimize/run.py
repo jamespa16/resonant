@@ -187,6 +187,7 @@ def optimize(
     inst = instrument or project.instrument
     if inst is None:
         inst = initial_design(project.targets, conditions=project.conditions)
+    _sync_timbre_term(project)
     par = Parameterization(inst, project.targets, settings)
     obj = Objective(project, par, settings)
     theta_init = initial_theta
@@ -270,3 +271,21 @@ def optimize(
         history=tr.history,
         info=info,
     )
+
+
+def _sync_timbre_term(project: Project) -> None:
+    """Include the timbre objective only when a timbre control is away from neutral.
+
+    ``resonant.metrics`` registers its ``timbre`` term through :func:`register_term`. The
+    term is skipped for neutral targets to avoid its extra JIT compile (~25 s).
+    """
+    from resonant.optimize.objective import unregister_term
+
+    t = project.targets.timbre
+    active = t.weight > 0 and any(v != 0.0 for v in (t.brightness, t.reediness, t.resistance))
+    if active:
+        from resonant.metrics import register_with_optimizer
+
+        register_with_optimizer()
+    else:
+        unregister_term("timbre")

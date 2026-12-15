@@ -207,7 +207,9 @@ def test_register_with_optimizer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delattr(optimize, "register_term", raising=False)
     assert register_with_optimizer() is False
     seen: dict[str, object] = {}
-    monkeypatch.setattr(optimize, "register_term", lambda n, f: seen.update({n: f}), raising=False)
+    monkeypatch.setattr(
+        optimize, "register_term", lambda n, f, **kw: seen.update({n: f}), raising=False
+    )
     assert register_with_optimizer() is True
     assert seen["timbre"] is timbre_loss
 
