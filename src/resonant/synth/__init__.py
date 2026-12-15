@@ -273,21 +273,63 @@ def render_wav(signal: NDArray[np.float64], sample_rate: int, path: str | Path) 
     return out
 
 
+#: Command-line players tried, in order, when sounddevice/PortAudio is unavailable.
+#: Each takes a WAV path as its last argument.
+SYSTEM_PLAYERS: tuple[tuple[str, ...], ...] = (
+    ("pw-play",),  # PipeWire
+    ("paplay",),  # PulseAudio
+    ("aplay", "-q"),  # ALSA
+    ("afplay",),  # macOS
+)
+
+
 def play(signal: NDArray[np.float64], sample_rate: int = DEFAULT_SAMPLE_RATE) -> None:
     """Play a mono signal on the default audio device (blocking).
 
+    Uses ``sounddevice`` (PortAudio) when available, otherwise writes a temporary WAV and plays
+    it with the first system player found in :data:`SYSTEM_PLAYERS`.
+
     Raises:
-        AudioUnavailableError: sounddevice or PortAudio is missing, or no device works.
+        AudioUnavailableError: no backend could play the signal.
     """
+    errors: list[str] = []
     try:
         import sounddevice as sd
     except (ImportError, OSError) as exc:
-        raise AudioUnavailableError(
-            "audio playback needs the 'audio' extra and the system PortAudio library "
-            f"(e.g. apt install libportaudio2): {exc}. Use --wav to write a file instead."
-        ) from exc
-    try:
-        sd.play(np.asarray(signal, dtype=np.float32), sample_rate)
-        sd.wait()
-    except sd.PortAudioError as exc:
-        raise AudioUnavailableError(f"audio playback failed: {exc}") from exc
+        errors.append(f"sounddevice: {exc}")
+    else:
+        try:
+            sd.play(np.asarray(signal, dtype=np.float32), sample_rate)
+            sd.wait()
+            return
+        except sd.PortAudioError as exc:
+            errors.append(f"sounddevice: {exc}")
+    if _play_with_system_player(signal, sample_rate, errors):
+        return
+    raise AudioUnavailableError(
+        "no audio backend worked (install the system PortAudio library, e.g. "
+        "apt install libportaudio2, or one of pw-play/paplay/aplay). Use --wav to write a "
+        "file instead. Details: " + "; ".join(errors)
+    )
+
+
+def _play_with_system_player(
+    signal: NDArray[np.float64], sample_rate: int, errors: list[str]
+) -> bool:
+    import shutil
+    import subprocess
+    import tempfile
+
+    players = [cmd for cmd in SYSTEM_PLAYERS if shutil.which(cmd[0])]
+    if not players:
+        errors.append("no system player found")
+        return False
+    with tempfile.TemporaryDirectory() as tmp:
+        path = render_wav(signal, sample_rate, Path(tmp) / "note.wav")
+        for cmd in players:
+            try:
+                subprocess.run([*cmd, str(path)], check=True, capture_output=True, timeout=60)
+                return True
+            except (subprocess.SubprocessError, OSError) as exc:
+                errors.append(f"{cmd[0]}: {exc}")
+    return False

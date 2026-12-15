@@ -146,11 +146,38 @@ def test_render_wav_and_cli(tmp_path, capsys) -> None:
     capsys.readouterr()
 
 
-def test_play_without_portaudio_raises_clear_error() -> None:
-    try:
-        import sounddevice  # noqa: F401
-    except (ImportError, OSError):
-        with pytest.raises(synth.AudioUnavailableError, match="PortAudio"):
-            synth.play(np.zeros(10))
-    else:
-        pytest.skip("sounddevice available")
+def test_play_falls_back_to_system_player(monkeypatch) -> None:
+    import builtins
+    import shutil
+    import subprocess
+
+    real_import = builtins.__import__
+
+    def no_sounddevice(name, *args, **kwargs):
+        if name == "sounddevice":
+            raise OSError("PortAudio library not found")
+        return real_import(name, *args, **kwargs)
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(builtins, "__import__", no_sounddevice)
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: calls.append(cmd))
+    synth.play(np.zeros(10))
+    assert calls and calls[0][0] == "pw-play" and calls[0][-1].endswith(".wav")
+
+
+def test_play_with_no_backend_raises_clear_error(monkeypatch) -> None:
+    import builtins
+    import shutil
+
+    real_import = builtins.__import__
+
+    def no_sounddevice(name, *args, **kwargs):
+        if name == "sounddevice":
+            raise OSError("PortAudio library not found")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_sounddevice)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    with pytest.raises(synth.AudioUnavailableError, match="PortAudio"):
+        synth.play(np.zeros(10))
