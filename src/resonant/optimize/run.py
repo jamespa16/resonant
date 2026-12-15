@@ -1,6 +1,8 @@
 """Optimizer stack: global search (multi-start / CMA-ES) then gradient refinement.
 
-Stages are selected by ``settings.method``, a ``"+"``-joined list:
+Stages are selected by ``settings.method``: ``"auto"`` (the default; see
+:func:`resonant.optimize.settings.resolve_method`: float32 CMA-ES on the GPU then L-BFGS when a
+GPU is present, L-BFGS alone on CPU) or a ``"+"``-joined list:
 
 * ``"multistart"`` (implied by ``n_starts > 1``): ``n_starts`` short L-BFGS runs from the
   initial ``theta`` and random perturbations of it (``extra["multistart_sigma"]``, 0.5); the best
@@ -44,7 +46,7 @@ from resonant.optimize.cmaes import CMAES
 from resonant.optimize.objective import Objective
 from resonant.optimize.parameterization import Parameterization
 from resonant.optimize.result import OptimizationResult
-from resonant.optimize.settings import OptimizerSettings
+from resonant.optimize.settings import OptimizerSettings, resolve_method
 
 if TYPE_CHECKING:
     from resonant.geometry.instrument import Instrument
@@ -251,7 +253,7 @@ def optimize(
     from resonant.optimize.initial import initial_design
 
     t_start = time.perf_counter()
-    settings = settings or project.optimizer
+    settings = resolve_method(settings or project.optimizer)
     inst = instrument or project.instrument
     if inst is None:
         inst = initial_design(project.targets, conditions=project.conditions)

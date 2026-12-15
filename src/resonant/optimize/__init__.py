@@ -40,10 +40,11 @@ from resonant.optimize.sensitivity import (
     tolerance_analysis,
     tuning_suggestions,
 )
-from resonant.optimize.settings import OptimizerSettings
+from resonant.optimize.settings import GPU_GLOBAL_DEFAULTS, OptimizerSettings, resolve_method
 
 __all__ = [
     "DEFAULT_WEIGHTS",
+    "GPU_GLOBAL_DEFAULTS",
     "Objective",
     "OptimizationResult",
     "OptimizerSettings",
@@ -63,6 +64,7 @@ __all__ = [
     "optimize",
     "register_term",
     "registered_terms",
+    "resolve_method",
     "sensitivity",
     "tolerance_analysis",
     "tuning_suggestions",

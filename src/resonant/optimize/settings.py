@@ -11,8 +11,11 @@ class OptimizerSettings(BaseModel):
     """Optimizer configuration (see :mod:`resonant.optimize`).
 
     Attributes:
-        method: ``"+"``-joined stages: global ``"cmaes"`` and/or ``"multistart"``, then local
-            ``"lbfgs"`` (default) or ``"adam"``; e.g. ``"cmaes+lbfgs"``.
+        method: ``"auto"`` (default) or ``"+"``-joined stages: global ``"cmaes"``, ``"de"``
+            and/or ``"multistart"``, then local ``"lbfgs"`` or ``"adam"``; e.g.
+            ``"cmaes+lbfgs"``. ``"auto"`` resolves at run time (see :func:`resolve_method`):
+            with a GPU, a float32 CMA-ES global search on the GPU followed by float64 L-BFGS;
+            on CPU, L-BFGS only (a population search there costs minutes).
         max_iterations: iteration budget of the local (gradient) stage.
         n_starts: number of multi-start initialisations (> 1 implies ``"multistart"``).
         seed: RNG seed for reproducibility.
@@ -31,7 +34,7 @@ class OptimizerSettings(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-    method: str = "lbfgs"
+    method: str = "auto"
     max_iterations: int = Field(500, ge=1)
     n_starts: int = Field(1, ge=1)
     seed: int = 0
@@ -42,3 +45,33 @@ class OptimizerSettings(BaseModel):
     optimize_excitation: bool = False
     bore_control_points: int = Field(5, ge=2, le=64)
     bore_radius_range: float = Field(0.25, gt=0.0, lt=0.9)
+
+
+#: Global-search defaults used by ``method="auto"`` on a GPU. Keys already present in
+#: ``settings.extra`` win. Equivalent final designs to float64 in tests (D whistle, 3 seeds:
+#: worst note 0.71-1.01 cents vs 0.91-1.05), at about 1/10 of the time.
+GPU_GLOBAL_DEFAULTS: dict[str, Any] = {
+    "cmaes_backend": "jax",
+    "cmaes_precision": "float32",
+    "cmaes_popsize": 1024,
+    "cmaes_generations": 30,
+}
+
+
+def resolve_method(settings: OptimizerSettings, *, gpu: bool | None = None) -> OptimizerSettings:
+    """Resolve ``method="auto"`` into concrete stages for this machine.
+
+    Args:
+        settings: settings to resolve; returned unchanged unless ``method == "auto"``.
+        gpu: whether a GPU is available; ``None`` asks JAX for its default backend.
+    """
+    if settings.method.strip().lower() != "auto":
+        return settings
+    if gpu is None:
+        import jax
+
+        gpu = jax.default_backend() != "cpu"
+    if not gpu:
+        return settings.model_copy(update={"method": "lbfgs"})
+    extra = {**GPU_GLOBAL_DEFAULTS, **settings.extra}
+    return settings.model_copy(update={"method": "cmaes+lbfgs", "extra": extra})

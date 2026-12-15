@@ -26,7 +26,12 @@ def register(sub: Any) -> None:
     p.add_argument("--out", "-o", type=Path, default=None, help="project file (.toml/.json)")
     p.add_argument("--stl", type=Path, default=None, help="also export a watertight STL here")
     p.add_argument("--iterations", type=int, default=300, help="local optimizer iterations")
-    p.add_argument("--method", default="lbfgs", help="optimizer stages, e.g. cmaes+lbfgs")
+    p.add_argument(
+        "--method",
+        default="auto",
+        help="optimizer stages, e.g. cmaes+lbfgs (default auto: GPU float32 global search "
+        "then L-BFGS when a GPU is present, else L-BFGS)",
+    )
     p.add_argument("--starts", type=int, default=1, help="multi-start count")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--quiet", "-q", action="store_true", help="no progress output")
