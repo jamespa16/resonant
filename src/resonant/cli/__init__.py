@@ -28,6 +28,7 @@ COMMAND_MODULES: list[str] = [
     "play",
     "measure",
     "calibrate",
+    "gui",
 ]
 
 
