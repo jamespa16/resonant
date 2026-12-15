@@ -27,5 +27,5 @@ def window(qtbot, tmp_path):
 @pytest.fixture
 def ready(window, qtbot):
     """A window whose first (compiling) analysis has finished."""
-    qtbot.waitUntil(lambda: window.service.n_results >= 1, timeout=180_000)
+    qtbot.waitUntil(lambda: window.service.n_results >= 1, timeout=400_000)
     return window

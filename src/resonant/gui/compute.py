@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -66,6 +67,21 @@ def compute_harmonicity(project: Project, notes: list[str]) -> tuple[dict[str, f
     return dict(zip(notes, (float(a) for a in arr), strict=True)), ""
 
 
+_Z_JIT: Any = None
+
+
+def _impedance_jit() -> Any:
+    """``impedance_batch`` under ``jax.jit`` (cuts a warm call from ~120 ms to a few ms)."""
+    global _Z_JIT
+    if _Z_JIT is None:
+        import jax
+
+        from resonant.acoustics import impedance_batch
+
+        _Z_JIT = jax.jit(impedance_batch)
+    return _Z_JIT
+
+
 def compute_analysis(
     project: Project,
     *,
@@ -78,7 +94,7 @@ def compute_analysis(
     """Run the forward model on ``project`` (pitch per fingering and, optionally, |Z(f)|)."""
     import jax.numpy as jnp
 
-    from resonant.acoustics import impedance_batch, playing_frequencies
+    from resonant.acoustics import playing_frequencies
     from resonant.geometry.flat import fingering_matrix, to_params
     from resonant.targets import target_frequencies
 
@@ -102,7 +118,7 @@ def compute_analysis(
     tol = np.array([project.targets.tolerance(n) for n in notes], dtype=float)
     if with_impedance:
         freqs = np.geomspace(fmin, fmax, n_freqs)
-        z = np.abs(np.asarray(impedance_batch(params, fing, jnp.asarray(freqs), air)))
+        z = np.abs(np.asarray(_impedance_jit()(params, fing, jnp.asarray(freqs), air)))
     else:
         freqs = np.zeros(0)
         z = np.zeros((len(notes), 0))
