@@ -213,14 +213,27 @@ phases.
 
 ## Phase 6 — Physical validation loop
 
+> **Software side done; the physical work is not.** The tooling below exists and is tested on
+> synthetic data only (`resonant.calibration`, `docs/validation-workflow.md`). Nothing has been
+> printed or measured yet: a human still has to print the prototype, record the pitches, build
+> the impedance rig and fit real profiles. The material numbers shipped are unmeasured placeholders.
+
 - [ ] Reference prototype: print a designed whistle/recorder and measure its pitches against the
-      prediction with a tuner/spectrum analyzer
+      prediction with a tuner/spectrum analyzer *(software ready: `resonant measure pitch`,
+      tuner CSV importers, `resonant calibrate report`; the print and the measurements are
+      still to do)*
 - [ ] Impedance measurement rig (optional, high value): a simple impedance head or multi-microphone
-      method, to compare Z(f) directly
-- [ ] Calibration: fit model corrections (effective wall roughness and losses of printed surfaces,
-      end-correction fudge factors) to the measurements
-- [ ] Material and process database: PLA, PETG, resin; layer heights; observed losses and shrinkage
-- [ ] Publish validation results with each release
+      method, to compare Z(f) directly *(build guide and CSV import done:
+      `docs/impedance-rig.md`; the rig is still to be built)*
+- [x] Calibration: fit model corrections (effective wall roughness and losses of printed surfaces,
+      end-correction fudge factors) to the measurements *(software: JAX-differentiable
+      corrections, least-squares fit with priors and identifiability report; verified on
+      synthetic data only, not yet on a real print)*
+- [x] Material and process database: PLA, PETG, resin; layer heights; observed losses and shrinkage
+      *(software: `calibration/data/materials.toml` + user override; values are unmeasured
+      placeholders until someone measures them)*
+- [x] Publish validation results with each release *(process and template:
+      `validation/releases/TEMPLATE.md`; no results to publish yet)*
 
 ## Phase 7 — GPU acceleration and higher-fidelity simulation
 
@@ -250,7 +263,7 @@ validated instruments:
   `resonant.acoustics.helmholtz`)
 - [ ] Folded bores and novel geometries that only 3D printing makes possible: documented only
   (the 1D model treats a bend as straight length); no `Bend` element, no 3D solver
-- [ ] Calibrate and validate any family against measured instruments (Phase 6)
+- [ ] Calibrate and validate any family against measured instruments (Phase 6; calibration tooling exists, no measured instrument yet)
 
 ---
 

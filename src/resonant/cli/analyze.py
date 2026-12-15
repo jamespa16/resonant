@@ -24,6 +24,12 @@ def register(sub: Any) -> None:
         action="store_true",
         help="write the impedance seen by the excitation (window/reed included) to the CSV",
     )
+    p.add_argument(
+        "--calibration",
+        default=None,
+        metavar="NAME",
+        help="calibration profile name or .toml path (default: the project's `calibration`)",
+    )
     p.add_argument("--fmin", type=float, default=50.0, help="CSV start frequency, Hz")
     p.add_argument("--fmax", type=float, default=5000.0, help="CSV end frequency, Hz")
     p.add_argument("--points", type=int, default=2000, help="CSV number of frequencies")
@@ -42,10 +48,15 @@ def run(args: argparse.Namespace) -> int:
     if inst is None:
         raise ValueError(f"{args.project} has no instrument to analyze")
     targets = target_frequencies(project.targets)
-    rows = analyze_instrument(inst, targets, project.conditions)
+    from resonant.calibration.profile import resolve_profile
+
+    profile = resolve_profile(project, Path(args.project).resolve().parent, args.calibration)
+    rows = analyze_instrument(inst, targets, project.conditions, calibration=profile)
     air = project.conditions.air()
     temp = project.conditions.temperature_celsius
     print(f"{inst.name}: {temp:.1f} °C, c = {float(air.c):.2f} m/s")
+    if profile is not None:
+        print(f"calibration profile: {profile.name} ({profile.provenance})")
     head = f"{'note':<5} {'pattern':<10} {'res':>3} {'target Hz':>10} {'predicted':>10}"
     print(f"  {head} {'cents':>7}")
     errors = []

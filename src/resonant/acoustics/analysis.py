@@ -6,6 +6,7 @@ import csv
 import math
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import jax.numpy as jnp
 import numpy as np
@@ -16,6 +17,9 @@ from resonant.acoustics.tmm import input_impedance_batch
 from resonant.geometry.flat import fingering_matrix, to_params
 from resonant.geometry.instrument import Instrument
 from resonant.physics.air import AirProperties, PhysicalConditions
+
+if TYPE_CHECKING:
+    from resonant.calibration.profile import CalibrationProfile
 
 __all__ = ["NoteAnalysis", "analyze_instrument", "write_impedance_csv"]
 
@@ -44,12 +48,26 @@ def analyze_instrument(
     conditions: PhysicalConditions | None = None,
     *,
     model: AcousticModel = DEFAULT_MODEL,
+    calibration: CalibrationProfile | None = None,
 ) -> list[NoteAnalysis]:
-    """Predicted playing frequency of every fingering in the chart (with optional targets)."""
+    """Predicted playing frequency of every fingering in the chart (with optional targets).
+
+    ``calibration`` applies a :class:`~resonant.calibration.CalibrationProfile` (model
+    corrections fitted to measurements); ``None`` is the uncalibrated model.
+    """
     air = (conditions or PhysicalConditions()).air()
     params, spec = to_params(instrument)
     fing = fingering_matrix(spec)
-    freqs = np.asarray(playing_frequencies(params, spec, fing, air, model=model))
+    if calibration is None:
+        freqs = np.asarray(playing_frequencies(params, spec, fing, air, model=model))
+    else:
+        from resonant.calibration.profile import corrected_playing_frequencies
+
+        freqs = np.asarray(
+            corrected_playing_frequencies(
+                params, spec, fing, air, calibration.corrections(), model=model
+            )
+        )
     targets = targets or {}
     return [
         NoteAnalysis(note=n, pattern=p, resonance=r, predicted=float(f), target=targets.get(n))

@@ -26,6 +26,8 @@ COMMAND_MODULES: list[str] = [
     "sensitivity",
     "export",
     "play",
+    "measure",
+    "calibrate",
 ]
 
 

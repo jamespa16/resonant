@@ -91,6 +91,8 @@ def hole_corrections(
     chimney: ArrayLike,
     ka: ArrayLike = 0.0,
     model: AcousticModel = DEFAULT_MODEL,
+    *,
+    scale: ArrayLike = 1.0,
 ) -> HoleCorrections:
     """Length corrections of a tone hole (see module docstring and :class:`AcousticModel`).
 
@@ -101,6 +103,8 @@ def hole_corrections(
         ka: Helmholtz number of the main bore (``k a``) for the frequency factor of ``t_i``
             (Lefebvre & Scavone model only).
         model: sub-model selection.
+        scale: multiplier on the inner and series length corrections (calibration hook;
+            ``1.0`` = the published correction). Traced, so it is differentiable.
     """
     b = jnp.asarray(inner_radius)
     a = jnp.asarray(bore_radius)
@@ -128,7 +132,10 @@ def hole_corrections(
         t_m = b * d * (1.0 + 0.207 * d**3) / 8.0
     else:
         t_m = jnp.zeros_like(t_i)
-    return HoleCorrections(inner=t_i, series_open=t_ao, series_closed=t_ac, matching=t_m)
+    s = jnp.asarray(scale)
+    return HoleCorrections(
+        inner=t_i * s, series_open=t_ao * s, series_closed=t_ac * s, matching=t_m
+    )
 
 
 def hole_shunt_series(
@@ -143,6 +150,7 @@ def hole_shunt_series(
     omega: ArrayLike,
     air: AirProperties,
     model: AcousticModel = DEFAULT_MODEL,
+    correction_scale: ArrayLike = 1.0,
 ) -> tuple[Array, Array]:
     """Shunt ``Zs`` and series ``Za`` impedances (Pa·s/m^3) of tone holes.
 
@@ -157,7 +165,7 @@ def hole_shunt_series(
     om = jnp.asarray(omega)
     phi = jnp.clip(jnp.asarray(open_fraction), 0.0, 1.0)
     k0 = om / air.c
-    corr = hole_corrections(bi, a, t, k0 * a, model)
+    corr = hole_corrections(bi, a, t, k0 * a, model, scale=correction_scale)
     # Chimney (conical undercut b_i -> b), lengthened by the matching volume at the bore end.
     ch = frustum_matrix(bi, b, t + corr.matching, om, air, lossy=model.lossy)
     if model.hole_radiation == "thick_flange":
@@ -197,6 +205,7 @@ def hole_matrix(
     omega: ArrayLike,
     air: AirProperties,
     model: AcousticModel = DEFAULT_MODEL,
+    correction_scale: ArrayLike = 1.0,
 ) -> Matrix:
     """Transfer matrix of tone holes (see :func:`hole_shunt_series` for broadcasting)."""
     zs, za = hole_shunt_series(
@@ -210,5 +219,6 @@ def hole_matrix(
         omega=omega,
         air=air,
         model=model,
+        correction_scale=correction_scale,
     )
     return t_matrix(zs, za)
