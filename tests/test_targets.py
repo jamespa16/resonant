@@ -106,6 +106,11 @@ def test_spec_validation():
 def test_tolerances_and_ergonomics():
     spec = TargetSpec(notes=["D5", "E5"], note_tolerances={"E5": 10.0})
     assert spec.tolerance("D5") == 5.0 and spec.tolerance("E5") == 10.0
-    assert Ergonomics().resolved() == (mm(25.0), mm(52.0), mm(10.5))
+    assert Ergonomics().resolved() == (mm(25.0), mm(52.0), mm(10.5), mm(5.0))
     small = Ergonomics(hand_size="small", max_hole_diameter=mm(8.0))
-    assert small.resolved() == (mm(22.0), mm(45.0), mm(8.0))
+    assert small.resolved() == (mm(22.0), mm(45.0), mm(8.0), mm(4.0))
+    assert Ergonomics(min_finger_gap=mm(8.0)).resolved().min_finger_gap == mm(8.0)
+    with pytest.raises(ValidationError, match="min_finger_gap"):
+        Ergonomics(min_finger_gap=mm(30.0))
+    with pytest.raises(ValidationError, match="min_finger_gap"):
+        Ergonomics(hand_size="small", max_finger_span=mm(4.0))

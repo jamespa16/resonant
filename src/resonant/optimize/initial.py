@@ -84,7 +84,7 @@ def initial_design(
     f0 = freqs[first[0].note]
     scale = _REF_FREQ / f0
     a = _REF_RADIUS * math.sqrt(scale)
-    _, _, d_max = targets.ergonomics.resolved()
+    d_max = targets.ergonomics.resolved().max_hole_diameter
     d_min = targets.ergonomics.min_hole_diameter
     d = min(max(1.04 * a, d_min * 1.2), 0.9 * d_max)
     b = d / 2.0

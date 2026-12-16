@@ -334,7 +334,7 @@ class Parameterization:
         r_all = np.concatenate([np.asarray(params0.bore_r0), np.asarray(params0.bore_r1)])
         r_min, r_max = float(r_all.min()), float(r_all.max())
         d0 = 2.0 * np.asarray(params0.hole_radius, dtype=float)
-        _, _, ergo_max = ergo.resolved()
+        ergo_max = ergo.resolved().max_hole_diameter
         d_lo = np.full(h, min(ergo.min_hole_diameter, float(d0.min()) if h else 1.0) * 0.999)
         d_hi_ergo = np.array(
             [ergo_max if kind == "finger" else 10.0 for kind in spec.hole_kinds], dtype=float

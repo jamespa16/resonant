@@ -6,7 +6,7 @@ timbre descriptors (see :class:`Timbre`) and the ergonomic limits (see :class:`E
 
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -26,13 +26,24 @@ _CFG = ConfigDict(extra="forbid", frozen=True)
 
 HandSize = Literal["small", "medium", "large"]
 
-#: Hand-size presets: (max span between adjacent finger holes, max span of one hand's three
-#: holes centre to centre, max hole diameter a fingertip seals reliably), m. Rule-of-thumb
-#: values from whistle/flute making practice; to be refined with user data.
-HAND_PRESETS: dict[str, tuple[float, float, float]] = {
-    "small": (mm(22.0), mm(45.0), mm(9.0)),
-    "medium": (mm(25.0), mm(52.0), mm(10.5)),
-    "large": (mm(29.0), mm(60.0), mm(12.0)),
+
+class HandLimits(NamedTuple):
+    """Resolved hand-size limits, m (see :class:`Ergonomics`)."""
+
+    max_finger_span: float
+    max_hand_span: float
+    max_hole_diameter: float
+    min_finger_gap: float
+
+
+#: Hand-size presets: max span between adjacent finger holes, max span of one hand's three
+#: holes centre to centre, max hole diameter a fingertip seals reliably, and min gap between
+#: adjacent finger holes rim to rim (room for neighbouring fingers side by side), m.
+#: Rule-of-thumb values from whistle/flute making practice; to be refined with user data.
+HAND_PRESETS: dict[str, HandLimits] = {
+    "small": HandLimits(mm(22.0), mm(45.0), mm(9.0), mm(4.0)),
+    "medium": HandLimits(mm(25.0), mm(52.0), mm(10.5), mm(5.0)),
+    "large": HandLimits(mm(29.0), mm(60.0), mm(12.0), mm(7.0)),
 }
 
 
@@ -112,15 +123,30 @@ class Ergonomics(BaseModel):
     max_hole_diameter: float | None = Field(
         None, gt=0.0, description="Largest finger hole a fingertip can seal, m"
     )
+    min_finger_gap: float | None = Field(
+        None, gt=0.0, description="Min edge-to-edge gap between adjacent finger holes, m"
+    )
     min_hole_diameter: float = Field(mm(3.0), gt=0.0, description="Smallest allowed hole, m")
 
-    def resolved(self) -> tuple[float, float, float]:
-        """``(max_finger_span, max_hand_span, max_hole_diameter)`` with presets applied, m."""
-        span, hand, hole = HAND_PRESETS[self.hand_size]
-        return (
-            self.max_finger_span if self.max_finger_span is not None else span,
-            self.max_hand_span if self.max_hand_span is not None else hand,
-            self.max_hole_diameter if self.max_hole_diameter is not None else hole,
+    @model_validator(mode="after")
+    def _check_spans(self) -> Self:
+        lim = self.resolved()
+        if lim.min_finger_gap >= lim.max_finger_span:
+            # the rim-to-rim gap is always shorter than the centre-to-centre span
+            raise ValueError(
+                f"min_finger_gap ({lim.min_finger_gap * 1e3:g} mm, rim to rim) must be less "
+                f"than max_finger_span ({lim.max_finger_span * 1e3:g} mm, centre to centre)"
+            )
+        return self
+
+    def resolved(self) -> HandLimits:
+        """The hand-size limits, ``None`` fields taken from the ``hand_size`` preset, m."""
+        preset = HAND_PRESETS[self.hand_size]
+        return HandLimits(
+            *(
+                v if (v := getattr(self, f)) is not None else getattr(preset, f)
+                for f in HandLimits._fields
+            )
         )
 
 

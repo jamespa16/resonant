@@ -78,14 +78,21 @@ def test_terms_and_penalties(d_problem):
     assert set(DEFAULT_WEIGHTS) <= set(res["terms"])
     assert res["cents"].shape == (14,)
     assert np.all(np.isfinite(res["grad"]))
-    # preset R2-R3 spacing is 28 mm > 25 mm (medium hand)
+    # preset R2-R3 spacing is 28 mm > 25 mm (medium hand); R1-R2 rims are 6.25 mm apart (>= 5)
     assert res["terms"]["ergonomics"] == pytest.approx(9.0, rel=1e-6)
+    large = Ergonomics(hand_size="large").model_dump()
+    res_l = Objective(_with_targets(proj, ergonomics=large), par, st).evaluate(par.theta0)
+    assert res_l["terms"]["ergonomics"] == pytest.approx(0.75**2, rel=1e-6)  # 6.25 < 7 mm
     big = Ergonomics(max_finger_span=0.05, max_hand_span=0.1).model_dump()
     loose = Objective(_with_targets(proj, ergonomics=big), par, st).evaluate(par.theta0)
     assert loose["terms"]["ergonomics"] == 0.0
-    tight = Ergonomics(max_finger_span=0.015, max_hand_span=0.03).model_dump()
+    tight = Ergonomics(max_finger_span=0.015, max_hand_span=0.03, min_finger_gap=0.01).model_dump()
     strict = Objective(_with_targets(proj, ergonomics=tight), par, st).evaluate(par.theta0)
     assert strict["terms"]["ergonomics"] > 100.0
+    # a 40 mm rim-to-rim floor exceeds every adjacent gap within a hand
+    roomy = Ergonomics(max_finger_span=0.05, max_hand_span=0.1, min_finger_gap=0.04).model_dump()
+    crowded = Objective(_with_targets(proj, ergonomics=roomy), par, st).evaluate(par.theta0)
+    assert crowded["terms"]["ergonomics"] > 100.0
     assert res["terms"]["manufacturing"] == 0.0
     st2 = OptimizerSettings(extra={"max_hole_bore_ratio": 0.3, "min_web": 15e-3})
     manu = Objective(proj, par, st2).evaluate(par.theta0)

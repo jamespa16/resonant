@@ -8,8 +8,10 @@ Built-in terms (weights from :data:`DEFAULT_WEIGHTS`, overridden by ``settings.w
                          instead (finite, gradient-safe).
     ``smoothness``       squared second differences of the bore radius offsets, mm^2.
     ``hole_uniformity``  variance of the finger-hole diameters, mm^2.
-    ``ergonomics``       squared excess (mm) of adjacent-hole spans over ``max_finger_span``
-                         and of each hand's span over ``max_hand_span``. Hands are inferred from
+    ``ergonomics``       squared excess (mm) of adjacent-hole spans (centre to centre) over
+                         ``max_finger_span``, squared shortfall (mm) of adjacent-hole gaps
+                         (rim to rim) under ``min_finger_gap``, and squared excess of each
+                         hand's span over ``max_hand_span``. Hands are inferred from
                          hole names (``L*`` left, ``R*`` right; thumb holes ``T``/``LT``/``RT``
                          excluded); without such names the finger holes are split in halves.
     ``manufacturing``    squared deficits (mm) of: wall thickness (outer radius minus bore
@@ -241,18 +243,21 @@ def _terms(
         out["hole_uniformity"] = jnp.zeros(())
     # --- ergonomics
     x_mm = params.hole_x / _MM
+    rad_mm = params.hole_radius / _MM
     ergo = jnp.zeros(())
     for hand in cfg.hands:
         if len(hand) >= 2:
             xs = x_mm[np.asarray(hand)]
-            ergo = ergo + _sq_relu(jnp.diff(xs) - odata["max_finger_span"])
+            rs = rad_mm[np.asarray(hand)]
+            spans = jnp.diff(xs)
+            ergo = ergo + _sq_relu(spans - odata["max_finger_span"])
+            ergo = ergo + _sq_relu(odata["min_finger_gap"] - (spans - rs[:-1] - rs[1:]))
             ergo = ergo + _sq_relu(xs[-1] - xs[0] - odata["max_hand_span"])
     out["ergonomics"] = ergo
     # --- manufacturing
     bore_x, r0, r1 = _bore_arrays(phys["length"], phys["bore_off"], data)
     wall = (params.outer_radius - jnp.concatenate([r0, r1])) / _MM
     manu = _sq_relu(odata["min_wall"] - wall)
-    rad_mm = params.hole_radius / _MM
     for a, b in cfg.web_pairs:
         web = x_mm[b] - x_mm[a] - rad_mm[a] - rad_mm[b]
         manu = manu + _sq_relu(odata["min_web"] - web)
@@ -354,7 +359,7 @@ class Objective:
         tgt = np.array([targets.get(n, np.nan) for n in spec.note_names], dtype=float)
         mask = np.isfinite(tgt).astype(float)
         tol = np.array([project.targets.tolerance(n) for n in spec.note_names], dtype=float)
-        span, hand, _ = project.targets.ergonomics.resolved()
+        hand_lim = project.targets.ergonomics.resolved()
         ex = settings.extra
         self.odata: dict[str, Any] = {
             "air": project.conditions.air(),
@@ -363,8 +368,9 @@ class Objective:
             "target": jnp.asarray(np.where(mask > 0, tgt, 1.0)),
             "mask": jnp.asarray(mask),
             "tol": jnp.asarray(tol),
-            "max_finger_span": float(span) / _MM,
-            "max_hand_span": float(hand) / _MM,
+            "max_finger_span": float(hand_lim.max_finger_span) / _MM,
+            "min_finger_gap": float(hand_lim.min_finger_gap) / _MM,
+            "max_hand_span": float(hand_lim.max_hand_span) / _MM,
             "min_wall": float(ex.get("min_wall", spec.wall_thickness * 0.95)) / _MM,
             "min_web": float(ex.get("min_web", 2.0e-3)) / _MM,
             "max_ratio": float(ex.get("max_hole_bore_ratio", 0.8)),

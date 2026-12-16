@@ -352,7 +352,7 @@ def tuning_suggestions(
     a = np.hstack([jac, jl])
     b = -np.array([measured_cents[rep.notes[i]] for i in rows], dtype=float)
     d_now = rep.values_mm[cols]
-    _, _, d_max = (targets.ergonomics if targets else _default_ergo()).resolved()
+    d_max = (targets.ergonomics if targets else _default_ergo()).resolved().max_hole_diameter
     ub_d = np.maximum(np.minimum(max_enlarge_mm, d_max / _MM - d_now), 0.0) + 1e-9
     ub = np.concatenate([ub_d, [max_trim_mm]])
     # small ridge: among equally good corrections prefer the smallest

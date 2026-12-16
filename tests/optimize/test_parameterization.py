@@ -58,7 +58,7 @@ def test_name_matches(name, pattern, expected):
 def test_random_theta_respects_order_and_bounds():
     par = _par()
     rng = np.random.default_rng(1)
-    ergo_max = whistle_targets("D").ergonomics.resolved()[2]
+    ergo_max = whistle_targets("D").ergonomics.resolved().max_hole_diameter
     d = par._np
     for _ in range(200):
         th = rng.normal(scale=3.0, size=par.size)

@@ -166,10 +166,12 @@ class TargetPanel(QWidget):
             self.resistance.setValue(round(t.timbre.resistance * 100))
             self.weight.setValue(t.timbre.weight)
             self.hand.setCurrentText(t.ergonomics.hand_size)
-            span, hand, hole = t.ergonomics.resolved()
+            lim = t.ergonomics.resolved()
             self.hand_info.setText(
-                f"finger span {span * 1e3:.0f} mm, hand span {hand * 1e3:.0f} mm, "
-                f"max hole Ø {hole * 1e3:.1f} mm"
+                f"finger span {lim.max_finger_span * 1e3:.0f} mm, "
+                f"hand span {lim.max_hand_span * 1e3:.0f} mm, "
+                f"min gap {lim.min_finger_gap * 1e3:.0f} mm rim to rim, "
+                f"max hole Ø {lim.max_hole_diameter * 1e3:.1f} mm"
             )
             self._update_enabled()
             self.error.clear()
