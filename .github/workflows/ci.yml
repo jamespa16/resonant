@@ -15,8 +15,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Install (core + dev)
-        run: uv sync --locked
+      # Qt needs these system libraries to run offscreen (the GUI tests set QT_QPA_PLATFORM).
+      - name: Qt system libraries
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      # The GUI, CAD and audio extras are needed for mypy to see their types and for pytest-qt
+      # (a dev dependency) to load at all; tests that need a missing piece skip themselves.
+      - name: Install (core + dev + gui, cad, audio extras)
+        run: uv sync --locked --extra gui --extra cad --extra audio
       - name: Ruff lint
         run: uv run ruff check .
       - name: Ruff format
