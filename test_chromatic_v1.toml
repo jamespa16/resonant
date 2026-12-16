@@ -1,0 +1,176 @@
+schema_version = 3
+
+[metadata]
+name = "D whistle"
+description = "Rule-of-thumb 6-hole whistle preset (not optimised)."
+author = ""
+created = "2026-12-16T00:42:04+00:00"
+modified = "2026-12-16T18:32:02+00:00"
+resonant_version = "0.1.0.dev0"
+tags = []
+
+[targets]
+tonic = "C"
+reference_pitch = 440.0
+tolerance_cents = 5.0
+
+[targets.range]
+lowest = "C6"
+highest = "C7"
+scale = "major_pentatonic"
+
+[targets.temperament]
+name = "equal"
+
+[targets.note_tolerances]
+
+[targets.timbre]
+brightness = 0.0
+reediness = 0.0
+resistance = 0.0
+weight = 1.0
+
+[targets.ergonomics]
+hand_size = "large"
+min_hole_diameter = 0.003
+
+[instrument]
+name = "D whistle"
+family = "whistle"
+
+[[instrument.bore.segments]]
+kind = "cone"
+length = 0.08005898924067567
+r_in = 0.0049893252397665965
+r_out = 0.005619379735381405
+
+[[instrument.bore.segments]]
+kind = "cone"
+length = 0.04002949462033785
+r_in = 0.005619379735381405
+r_out = 0.005563941893210876
+
+[[instrument.bore.segments]]
+kind = "cone"
+length = 0.04002949462033782
+r_in = 0.005563941893210876
+r_out = 0.0076054198863050185
+
+[[instrument.bore.segments]]
+kind = "cone"
+length = 0.020014747310168945
+r_in = 0.0076054198863050185
+r_out = 0.008456266949087838
+
+[[instrument.bore.segments]]
+kind = "cone"
+length = 0.06004424193050675
+r_in = 0.008456266949087838
+r_out = 0.005198380682039854
+
+[[instrument.holes]]
+name = "L1"
+position = 0.127564149374635
+diameter = 0.002997000585021328
+azimuth = 0.0
+tilt = 0.0
+kind = "finger"
+
+[[instrument.holes]]
+name = "L2"
+position = 0.14140434614565303
+diameter = 0.010692397044919037
+azimuth = 0.0
+tilt = 0.0
+kind = "finger"
+
+[[instrument.holes]]
+name = "L3"
+position = 0.17041608204262473
+diameter = 0.012
+azimuth = 0.0
+tilt = 0.0
+kind = "finger"
+
+[[instrument.holes]]
+name = "R1"
+position = 0.18780270452010947
+diameter = 0.011999999999994857
+azimuth = 0.0
+tilt = 0.0
+kind = "finger"
+
+[[instrument.holes]]
+name = "R3"
+position = 0.21596073897338716
+diameter = 0.01044552710815669
+azimuth = 0.0
+tilt = 0.0
+kind = "finger"
+
+[instrument.excitation]
+kind = "fipple"
+window_length = 0.004920481137738322
+window_width = 0.004989325239767463
+windway_height = 0.0011715397951187437
+windway_width = 0.004989325239767463
+windway_length = 0.03
+labium_angle = 0.35
+head_stub_length = 0.0
+
+[instrument.fingerings]
+fingerings = [
+    { note = "C6", pattern = "ooooo", resonance = 1 },
+    { note = "D6", pattern = "xxxxx", resonance = 2 },
+    { note = "E6", pattern = "xxxxo", resonance = 2 },
+    { note = "G6", pattern = "xxxoo", resonance = 2 },
+    { note = "A6", pattern = "xxhox", resonance = 2 },
+    { note = "C7", pattern = "xoooo", resonance = 2 },
+    { note = "C4", pattern = "xxxxx", resonance = 1 },
+    { note = "D4", pattern = "xxxxh", resonance = 1 },
+    { note = "E4", pattern = "xxxxo", resonance = 1 },
+    { note = "G4", pattern = "xxxoo", resonance = 1 },
+    { note = "A4", pattern = "xxhxo", resonance = 1 },
+    { note = "C5", pattern = "xoxoo", resonance = 1 },
+    { note = "D5", pattern = "xxxxh", resonance = 1 },
+    { note = "E5", pattern = "xxxxo", resonance = 1 },
+    { note = "G5", pattern = "xxxoo", resonance = 1 },
+    { note = "A5", pattern = "xxooo", resonance = 1 },
+    { note = "F#5", pattern = "xxxxo", resonance = 1 },
+    { note = "B5", pattern = "xoooo", resonance = 1 },
+    { note = "C#6", pattern = "ooooo", resonance = 1 },
+    { note = "F#6", pattern = "xxxxo", resonance = 2 },
+    { note = "B6", pattern = "xoooo", resonance = 2 },
+    { note = "C#7", pattern = "ooooo", resonance = 2 },
+]
+
+[instrument.body]
+outer_radius = 0.010042041685210442
+wall_thickness = 0.003
+head_length = 0.03
+foot_extension = 0.0
+follow_bore = false
+
+[conditions]
+temperature_celsius = 20.0
+relative_humidity = 0.5
+pressure = 101325.0
+co2_fraction = 0.0004
+
+[optimizer]
+method = "auto"
+max_iterations = 1000
+n_starts = 1
+seed = 0
+frozen = []
+optimize_chimneys = false
+optimize_excitation = false
+voice_fipple = true
+bore_control_points = 5
+bore_radius_range = 0.25
+bore_flare = false
+design_fingerings = true
+
+[optimizer.weights]
+
+[optimizer.extra]
