@@ -11,7 +11,7 @@ negative x, the foot at positive x); the "front" (azimuth 0) is +Y and azimuth i
 
 from __future__ import annotations
 
-from resonant.cad.checks import MeshReport, check_mesh
+from resonant.cad.checks import DesignReport, MeshReport, check_design, check_mesh
 from resonant.cad.drawing import export_pdf, export_svg, render_svg
 from resonant.cad.export import export_3mf, export_step, export_stl
 from resonant.cad.materials import MATERIALS, Material, get_material
@@ -22,7 +22,10 @@ from resonant.cad.segment import (
     JointSpec,
     OrientationAdvice,
     Piece,
+    PlannedPiece,
+    PrintPlan,
     advise_orientation,
+    plan_print,
     segment_instrument,
 )
 
@@ -31,16 +34,20 @@ __all__ = [
     "SOCKET_PRESETS",
     "Bed",
     "BuildOptions",
+    "DesignReport",
     "JointSpec",
     "Material",
     "MeshReport",
     "OrientationAdvice",
     "OuterStyle",
     "Piece",
+    "PlannedPiece",
+    "PrintPlan",
     "SocketSpec",
     "advise_orientation",
     "build_bore_mesh",
     "build_solid",
+    "check_design",
     "check_mesh",
     "export_3mf",
     "export_pdf",
@@ -48,6 +55,7 @@ __all__ = [
     "export_stl",
     "export_svg",
     "get_material",
+    "plan_print",
     "render_svg",
     "segment_instrument",
 ]

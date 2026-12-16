@@ -236,6 +236,85 @@ def plan_cuts(
     return cuts
 
 
+@dataclass(frozen=True)
+class PlannedPiece:
+    """One piece of a :class:`PrintPlan` (mm along the body axis, ``x = 0`` at the window)."""
+
+    index: int
+    x_start: float
+    x_end: float
+    print_length: float  # height when standing (body portion plus its tenon)
+    holes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PrintPlan:
+    """Where the body would be cut and how the pieces stand, without building any mesh.
+
+    Attributes:
+        length_mm: whole body length (head included).
+        diameter_mm: largest outer diameter.
+        vertical: pieces print standing up.
+        axis: bed axis along the instrument axis (``"z"`` when standing).
+        axial_limit_mm: bed limit along that axis.
+        pieces: head to foot; one piece when no cut is needed.
+        advice: :class:`OrientationAdvice` for the unsegmented body.
+        error: why no plan was found (``pieces`` is then empty).
+    """
+
+    length_mm: float
+    diameter_mm: float
+    vertical: bool
+    axis: str
+    axial_limit_mm: float
+    pieces: tuple[PlannedPiece, ...]
+    advice: OrientationAdvice
+    error: str = ""
+
+
+def plan_print(
+    instrument: Instrument,
+    bed: Bed,
+    *,
+    orientation: Literal["vertical", "horizontal", "auto"] = "auto",
+    joint: JointSpec | None = None,
+    **options: Any,
+) -> PrintPlan:
+    """The cut plan :func:`segment_instrument` would use, in milliseconds instead of seconds."""
+    joint = joint or JointSpec()
+    opts = BuildOptions(**options)
+    mat = opts.resolved_material()
+    clearance = (
+        joint.clearance_mm
+        if joint.clearance_mm is not None
+        else (mat.joint_clearance_mm if mat else 0.2)
+    )
+    advice = advise_orientation(instrument, bed, **options)
+    vertical = advice.vertical if orientation == "auto" else orientation == "vertical"
+    axis = "z" if vertical else ("x" if bed.x >= bed.y else "y")
+    if orientation == "auto" and not vertical:
+        axis = advice.axis
+    design = plan_design(instrument, opts)
+    diam = 2.0 * max(
+        design.outer_fn(float(z)) for z in np.linspace(design.z_head, design.z_end, 200)
+    )
+    axial = bed.limits(vertical)[0]
+    try:
+        cuts = plan_cuts(design, bed, vertical, joint, clearance)
+    except ValueError as exc:
+        return PrintPlan(design.length_mm, diam, vertical, axis, axial, (), advice, str(exc))
+    bounds = [design.z_head, *cuts, design.z_end]
+    pieces = []
+    for i in range(len(bounds) - 1):
+        za, zb = bounds[i], bounds[i + 1]
+        last = i == len(bounds) - 2
+        names = tuple(h.name for h in design.holes if za <= h.x < zb)
+        pieces.append(
+            PlannedPiece(i, za, zb, (zb - za) + (0.0 if last else joint.length_mm), names)
+        )
+    return PrintPlan(design.length_mm, diam, vertical, axis, axial, tuple(pieces), advice)
+
+
 def segment_instrument(
     instrument: Instrument,
     bed: Bed,

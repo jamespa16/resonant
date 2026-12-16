@@ -214,6 +214,10 @@ phases.
 - [x] Compare designs side by side; version history of a project
 - [x] Audio preview of synthesized notes
 - [x] Export dialog: format, segmentation and print settings
+- [x] Four-step workflow (Goals, Design, Listen & compare, Print) replacing the nine equal-weight
+      panels: the tuning verdict leads the Design screen, a click on a note inspects its fingering
+      and Z(f), the instrument strip checks hand spans, optimizer results open a before/after
+      review (Apply, Discard or Save as snapshot), and print checks run as settings change
 
 ## Phase 6 — Physical validation loop
 

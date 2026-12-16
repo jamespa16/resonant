@@ -76,6 +76,8 @@ class ProjectModel(QObject):
     changed = Signal()
     path_changed = Signal()
     snapshots_changed = Signal()
+    #: optimizer settings changed (Free / Locked switches); not an undo step
+    optimizer_changed = Signal()
 
     def __init__(self, project: Project, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -102,8 +104,11 @@ class ProjectModel(QObject):
 
     # -- editing ------------------------------------------------------------------------
     def _set(self, project: Project) -> None:
+        opt_changed = project.optimizer != self._project.optimizer
         self._project = project
         self.changed.emit()
+        if opt_changed:
+            self.optimizer_changed.emit()
 
     def apply(self, new: Project, text: str, merge_id: int = -1) -> None:
         """Replace the project with ``new`` as one undoable step."""
@@ -117,7 +122,14 @@ class ProjectModel(QObject):
 
     def set_optimizer_quiet(self, settings: Any) -> None:
         """Store optimizer settings without an undo step (they are run configuration)."""
+        if settings == self._project.optimizer:
+            return
         self._project = self._project.model_copy(update={"optimizer": settings})
+        self.optimizer_changed.emit()
+
+    def set_frozen(self, frozen: list[str]) -> None:
+        """Replace the optimizer's frozen parameter patterns (quietly, see above)."""
+        self.set_optimizer_quiet(self._project.optimizer.model_copy(update={"frozen": frozen}))
 
     # -- files --------------------------------------------------------------------------
     def reset(self, project: Project, path: Path | None = None) -> None:
@@ -148,12 +160,13 @@ class ProjectModel(QObject):
         return target
 
     # -- history ------------------------------------------------------------------------
-    def take_snapshot(self, name: str = "") -> Snapshot:
+    def take_snapshot(self, name: str = "", project: Project | None = None) -> Snapshot:
+        """Save ``project`` (default: the current design) as a named version."""
         n = len(self.snapshots) + 1
         snap = Snapshot(
             name=name or f"snapshot {n}",
             time=datetime.now(UTC).replace(microsecond=0).isoformat(),
-            project=self._project.to_dict(),
+            project=(project or self._project).to_dict(),
         )
         self.snapshots.append(snap)
         self.snapshots_changed.emit()

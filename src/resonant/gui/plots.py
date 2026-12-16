@@ -1,4 +1,4 @@
-"""Live plots: |Z(f)| per fingering, tuning deviation per note, harmonicity."""
+"""Plot widgets: the tuning chart (per-note deviation) and the |Z(f)| curve of one fingering."""
 
 from __future__ import annotations
 
@@ -8,196 +8,221 @@ from collections.abc import Sequence
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import NDArray
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QSplitter,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QFont
+from PySide6.QtWidgets import QWidget
 
-from resonant.gui.compute import AnalysisResult
+from resonant.gui import style
+from resonant.gui.summary import fmt_cents, in_tune_mask
 
-PALETTE = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8c564b", "#e377c2"]
+#: Tuning series: (label, cents per note, colour or one colour per note)
+Series = tuple[str, NDArray[np.float64], str | Sequence[str]]
 
 
-def tuning_plot(title: str = "Tuning deviation (cents)") -> pg.PlotWidget:
-    p = pg.PlotWidget(title=title)
-    p.setLabel("left", "deviation", units="cents")
-    p.showGrid(x=False, y=True, alpha=0.3)
+def tuning_plot(title: str = "") -> pg.PlotWidget:
+    p = pg.PlotWidget(title=title or None)
+    p.setBackground(style.SURFACE)
+    p.setLabel("left", "deviation", units="¢")
+    p.getAxis("left").enableAutoSIPrefix(False)
+    p.showGrid(x=False, y=True, alpha=0.15)
+    p.setMenuEnabled(False)
+    p.setMouseEnabled(x=False, y=False)
+    p.hideButtons()
     return p
+
+
+def status_colors(cents: NDArray[np.float64], tolerance: NDArray[np.float64]) -> list[str]:
+    """Blue inside the tolerance band, orange outside (NaN notes are drawn separately)."""
+    ok = in_tune_mask(cents, tolerance)
+    return [style.BLUE if o else style.ORANGE for o in ok]
 
 
 def draw_tuning(
     plot: pg.PlotWidget,
     notes: Sequence[str],
-    series: Sequence[tuple[str, NDArray[np.float64], str]],
+    series: Sequence[Series],
     tolerance: NDArray[np.float64],
     clear: bool = True,
+    labels: bool = False,
+    groups: Sequence[int] | None = None,
+    selected: int | None = None,
 ) -> list[tuple[str, list[float]]]:
-    """Draw grouped bars (one group per note, one bar per series) and tolerance bands.
+    """Draw grouped bars (one group per note, one bar per series) and the tolerance band.
 
-    Returns the plotted data ``[(label, cents), ...]`` (NaN drawn as zero-height bars).
+    A note with no predicted pitch (NaN) gets **no bar**: a grey "no pitch" marker is drawn at
+    the axis instead, so a failed note never looks perfectly in tune. ``groups`` (e.g. the
+    register of each note) draws a separator wherever it changes; ``selected`` highlights a note.
+
+    Returns the plotted data ``[(label, cents), ...]`` with NaN kept as NaN.
     """
     if clear:
         plot.clear()
     n = len(notes)
     x = np.arange(n, dtype=float)
-    for xi, tol in zip(x, tolerance, strict=True):
+    tol = np.asarray(tolerance, dtype=float)
+    if selected is not None and 0 <= selected < n:
+        sel = pg.LinearRegionItem(
+            (selected - 0.48, selected + 0.48),
+            movable=False,
+            brush=pg.mkBrush(style.HOVER),
+            pen=pg.mkPen(None),
+        )
+        sel.setZValue(-10)
+        plot.addItem(sel)
+    if n:
         band = pg.BarGraphItem(
-            x=[xi], y0=[-tol], height=[2 * tol], width=0.9, brush=pg.mkBrush(120, 200, 120, 60)
+            x=x, y0=-tol, height=2 * tol, width=1.0, brush=pg.mkBrush(29, 78, 216, 28), pen=None
         )
         band.setZValue(-5)
         plot.addItem(band)
+    if groups is not None:
+        for i in range(1, n):
+            if groups[i] != groups[i - 1]:
+                plot.addItem(
+                    pg.InfiniteLine(
+                        pos=i - 0.5,
+                        angle=90,
+                        pen=pg.mkPen(style.CONTROL, style=Qt.PenStyle.DashLine),
+                    )
+                )
     k = max(len(series), 1)
-    width = 0.8 / k
+    width = 0.78 / k
     out = []
-    for si, (label, cents, color) in enumerate(series):
-        vals = np.nan_to_num(np.asarray(cents, dtype=float), nan=0.0)
-        xs = x - 0.4 + width * (si + 0.5)
-        bars = pg.BarGraphItem(x=xs, height=vals, width=width * 0.95, brush=pg.mkBrush(color))
-        plot.addItem(bars)
-        out.append((label, [float(v) for v in vals]))
-    plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=pg.mkPen("k", width=1)))
+    missing_marked: set[int] = set()
+    font = QFont()
+    font.setPointSize(8)
+    for si, (name, cents, color) in enumerate(series):
+        vals = np.asarray(cents, dtype=float)
+        fin = np.isfinite(vals)
+        xs = x - 0.39 + width * (si + 0.5)
+        colors = [color] * n if isinstance(color, str) else list(color)
+        if fin.any():
+            brushes = [pg.mkBrush(c) for c, f in zip(colors, fin, strict=True) if f]
+            bars = pg.BarGraphItem(
+                x=xs[fin], height=vals[fin], width=width * 0.9, brushes=brushes, pen=None
+            )
+            plot.addItem(bars)
+        for i in (int(j) for j in np.flatnonzero(~fin)):
+            missing_marked.add(i)
+            mark = pg.ScatterPlotItem(
+                [xs[i]],
+                [0.0],
+                symbol="x",
+                size=11,
+                pen=pg.mkPen(style.MUTED, width=2),
+                brush=None,
+            )
+            plot.addItem(mark)
+        if labels:
+            for i, v in enumerate(vals):
+                if not math.isfinite(v):
+                    continue
+                t = pg.TextItem(
+                    fmt_cents(v, ""), color=QColor(colors[i]), anchor=(0.5, 1.0 if v >= 0 else 0.0)
+                )
+                t.setFont(font)
+                t.setPos(QPointF(float(xs[i]), float(v)))
+                plot.addItem(t)
+        out.append((name, [float(v) for v in vals]))
+    for i in sorted(missing_marked):
+        t = pg.TextItem("no pitch", color=QColor(style.MUTED), anchor=(0.5, 0.0))
+        t.setFont(font)
+        t.setPos(QPointF(float(i), 0.0))
+        plot.addItem(t)
+    plot.addItem(pg.InfiniteLine(pos=0, angle=0, pen=pg.mkPen(style.INK, width=1)))
     ax = plot.getAxis("bottom")
     ax.setTicks([[(float(i), str(nm)) for i, nm in enumerate(notes)]])
+    if n:
+        plot.setXRange(-0.6, n - 0.4, padding=0)
+        allv = np.concatenate([np.asarray(s[1], dtype=float) for s in series] + [tol, -tol])
+        allv = allv[np.isfinite(allv)]
+        lo, hi = (float(allv.min()), float(allv.max())) if allv.size else (-10.0, 10.0)
+        pad = max(4.0, 0.18 * (hi - lo))
+        plot.setYRange(min(lo, -5.0) - pad, max(hi, 5.0) + pad, padding=0)
     return out
 
 
-class PlotsPanel(QWidget):
-    """Shows an :class:`AnalysisResult`; the note list selects which Z(f) curves are drawn."""
+class TuningChart(pg.PlotWidget):  # type: ignore[misc]
+    """Tuning chart whose notes can be clicked; emits the index of the clicked note."""
+
+    note_clicked = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.result: AnalysisResult | None = None
-        self.tuning_data: tuple[list[str], list[float]] = ([], [])
-        self.status = QLabel("starting...")
-        self.timing = QLabel("")
+        self.setBackground(style.SURFACE)
+        self.setLabel("left", "deviation", units="¢")
+        self.getAxis("left").enableAutoSIPrefix(False)
+        self.showGrid(x=False, y=True, alpha=0.15)
+        self.setMenuEnabled(False)
+        self.setMouseEnabled(x=False, y=False)
+        self.hideButtons()
+        self.n_notes = 0
+        self.data: list[tuple[str, list[float]]] = []
+        self.scene().sigMouseClicked.connect(self._clicked)
 
-        self.note_list = QListWidget()
-        self.note_list.setMaximumWidth(90)
-        self.note_list.itemChanged.connect(lambda _i: self._draw_z())
-        self.z_plot = pg.PlotWidget(title="Input impedance |Z(f)|")
-        self.z_plot.setLabel("bottom", "frequency (Hz)")
-        self.z_plot.setLabel("left", "|Z| (Pa s/m^3)")
-        for ax in ("bottom", "left"):
-            self.z_plot.getAxis(ax).enableAutoSIPrefix(False)
-        self.z_plot.setLogMode(x=False, y=True)
-        self.z_plot.showGrid(x=True, y=True, alpha=0.3)
-        self.z_plot.addLegend(offset=(-5, 5))
-        self.tuning = tuning_plot()
-        self.harm = pg.PlotWidget(title="Harmonicity")
-        self.harm.showGrid(x=False, y=True, alpha=0.3)
-
-        z_row = QWidget()
-        zl = QHBoxLayout(z_row)
-        zl.setContentsMargins(0, 0, 0, 0)
-        zl.addWidget(self.note_list)
-        zl.addWidget(self.z_plot, 1)
-        split = QSplitter(Qt.Orientation.Vertical)
-        split.addWidget(z_row)
-        split.addWidget(self.tuning)
-        split.addWidget(self.harm)
-        split.setSizes([300, 250, 150])
-        top = QHBoxLayout()
-        top.addWidget(self.status)
-        top.addStretch(1)
-        top.addWidget(self.timing)
-        lay = QVBoxLayout(self)
-        lay.addLayout(top)
-        lay.addWidget(split, 1)
-
-    # -- state ------------------------------------------------------------------------------
-    def set_state(self, state: str) -> None:
-        text = {
-            "compiling": "compiling (first JAX call, takes several seconds)...",
-            "computing": "computing...",
-            "idle": "up to date",
-        }.get(state, state)
-        self.status.setText(text)
-
-    def set_error(self, msg: str) -> None:
-        self.status.setText(f"error: {msg}")
-
-    def set_result(self, r: AnalysisResult) -> None:
-        self.result = r
-        self.timing.setText(f"computed in {r.seconds * 1e3:.0f} ms")
-        self._fill_note_list(r.notes)
-        self._draw_z()
-        self._draw_tuning()
-        self._draw_harmonicity()
-
-    def _fill_note_list(self, notes: list[str]) -> None:
-        current = {
-            self.note_list.item(i).text(): self.note_list.item(i).checkState()
-            for i in range(self.note_list.count())
-        }
-        if [self.note_list.item(i).text() for i in range(self.note_list.count())] == notes:
-            return
-        self.note_list.blockSignals(True)
-        self.note_list.clear()
-        for i, n in enumerate(notes):
-            it = QListWidgetItem(n)
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            default = Qt.CheckState.Checked if i < 3 and not current else Qt.CheckState.Unchecked
-            it.setCheckState(current.get(n, default))
-            self.note_list.addItem(it)
-        self.note_list.blockSignals(False)
-
-    def selected_notes(self) -> list[str]:
-        return [
-            self.note_list.item(i).text()
-            for i in range(self.note_list.count())
-            if self.note_list.item(i).checkState() == Qt.CheckState.Checked
-        ]
-
-    # -- drawing ----------------------------------------------------------------------------
-    def _draw_z(self) -> None:
-        r = self.result
-        self.z_plot.clear()
-        if r is None or r.freqs.size == 0:
-            return
-        sel = self.selected_notes()
-        for k, (n, pat, z) in enumerate(zip(r.notes, r.patterns, r.z_mag, strict=True)):
-            if n in sel:
-                self.z_plot.plot(
-                    r.freqs,
-                    z,
-                    pen=pg.mkPen(PALETTE[k % len(PALETTE)], width=1.5),
-                    name=f"{n} {pat}",
-                )
-        for k, (n, f) in enumerate(zip(r.notes, r.predicted, strict=True)):
-            if n in sel and math.isfinite(f):
-                self.z_plot.addItem(
-                    pg.InfiniteLine(
-                        pos=f,
-                        angle=90,
-                        pen=pg.mkPen(PALETTE[k % len(PALETTE)], style=Qt.PenStyle.DotLine),
-                    )
-                )
-
-    def _draw_tuning(self) -> None:
-        r = self.result
-        if r is None:
-            return
-        draw_tuning(self.tuning, r.notes, [("current", r.cents, PALETTE[0])], r.tolerance)
-        self.tuning_data = (list(r.notes), [float(v) for v in np.nan_to_num(r.cents, nan=0.0)])
-
-    def _draw_harmonicity(self) -> None:
-        r = self.result
-        self.harm.clear()
-        if r is None:
-            return
-        if r.harmonicity is None:
-            msg = r.harmonicity_message or "not available yet"
-            self.harm.setTitle(f"Harmonicity ({msg})")
-            return
-        self.harm.setTitle("Harmonicity")
-        vals = [r.harmonicity.get(n, 0.0) for n in r.notes]
-        self.harm.addItem(
-            pg.BarGraphItem(x=np.arange(len(vals)), height=vals, width=0.7, brush=PALETTE[2])
+    def draw(
+        self,
+        notes: Sequence[str],
+        series: Sequence[Series],
+        tolerance: NDArray[np.float64],
+        groups: Sequence[int] | None = None,
+        selected: int | None = None,
+        labels: bool = True,
+    ) -> list[tuple[str, list[float]]]:
+        self.n_notes = len(notes)
+        self.data = draw_tuning(
+            self, notes, series, tolerance, labels=labels, groups=groups, selected=selected
         )
-        self.harm.getAxis("bottom").setTicks([[(float(i), n) for i, n in enumerate(r.notes)]])
+        return self.data
+
+    def _clicked(self, ev: object) -> None:
+        pos = ev.scenePos()  # type: ignore[attr-defined]
+        if not self.plotItem.vb.sceneBoundingRect().contains(pos):
+            return
+        x = self.plotItem.vb.mapSceneToView(pos).x()
+        i = round(x)
+        if 0 <= i < self.n_notes:
+            self.note_clicked.emit(int(i))
+
+
+class ImpedancePlot(pg.PlotWidget):  # type: ignore[misc]
+    """|Z(f)| of one fingering with dashed target and solid predicted lines."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setBackground(style.SURFACE)
+        self.setLabel("bottom", "frequency", units="Hz")
+        self.getAxis("bottom").enableAutoSIPrefix(False)
+        self.getAxis("left").setStyle(showValues=False)
+        self.setLogMode(x=False, y=True)
+        self.showGrid(x=True, y=False, alpha=0.15)
+        self.setMenuEnabled(False)
+        self.hideButtons()
+
+    def draw(
+        self,
+        freqs: NDArray[np.float64],
+        z: NDArray[np.float64],
+        target: float,
+        predicted: float,
+        others: Sequence[NDArray[np.float64]] = (),
+    ) -> None:
+        self.clear()
+        if freqs.size == 0:
+            return
+        for o in others:
+            self.plot(freqs, o, pen=pg.mkPen(style.CONTROL, width=1))
+        self.plot(freqs, z, pen=pg.mkPen(style.INK, width=1.6))
+        if math.isfinite(target):
+            self.addItem(
+                pg.InfiniteLine(
+                    pos=target,
+                    angle=90,
+                    pen=pg.mkPen(style.BLUE, width=1.5, style=Qt.PenStyle.DashLine),
+                )
+            )
+        if math.isfinite(predicted):
+            self.addItem(
+                pg.InfiniteLine(pos=predicted, angle=90, pen=pg.mkPen(style.ORANGE, width=1.5))
+            )
+        self.setXRange(float(freqs[0]), float(freqs[-1]), padding=0)
