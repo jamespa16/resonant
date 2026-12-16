@@ -79,6 +79,17 @@ def print_result(project: Project, result: OptimizationResult) -> None:
         "  holes (mm):  "
         + ", ".join(f"{h.name} @{h.position * 1e3:.1f} Ø{h.diameter * 1e3:.2f}" for h in inst.holes)
     )
+    ex = inst.excitation
+    if ex.kind == "fipple" and inst.family != "ocarina":
+        from resonant.geometry.voicing import blowing_pressure
+
+        rho = float(project.conditions.air().rho)
+        ps = [blowing_pressure(t, ex.window_length, rho) for t in targets.values()]
+        press = f"; blowing ~{min(ps):.0f}-{max(ps):.0f} Pa" if ps else ""
+        print(
+            f"  fipple (mm): window {ex.window_length * 1e3:.2f} x {ex.window_width * 1e3:.2f}, "
+            f"windway {ex.windway_height * 1e3:.2f} x {ex.windway_width * 1e3:.2f}{press}"
+        )
     changed = info.get("fingerings_changed")
     if changed:
         print(f"  fingerings chosen by the optimizer for: {', '.join(changed)}")

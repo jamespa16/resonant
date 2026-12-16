@@ -13,6 +13,7 @@ from resonant.cad.materials import Material, get_material
 from resonant.cad.mesh import BuildOptions, Design, plan_design
 from resonant.geometry.excitation import AirJet, Fipple
 from resonant.geometry.instrument import Instrument
+from resonant.geometry.voicing import fipple_warnings
 from resonant.units import to_mm
 
 if TYPE_CHECKING:
@@ -168,4 +169,11 @@ def check_mesh(
             f"{rep.min_feature_name} = {rep.min_feature_mm:.2f} mm is below the "
             f"{min_feat:.2f} mm minimum feature size"
         )
+    if isinstance(ex, Fipple) and instrument.family != "ocarina":
+        rep.warnings += [
+            f"fipple: {msg}"
+            for msg in fipple_warnings(
+                ex, d.bore_points[0][1] * 1e-3, d.head_radius * 1e-3, min_roof=min_wall * 1e-3
+            )
+        ]
     return rep

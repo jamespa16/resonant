@@ -29,6 +29,7 @@ from resonant.project import Project
 FREEZE_GROUPS = [
     "bore.length",
     "bore.radius",
+    "bore.flare",
     "hole:*.position",
     "hole:*.diameter",
     "hole:*.chimney",
@@ -107,6 +108,19 @@ class OptimizePanel(QWidget):
             "together with the geometry. Unchecked: keep the chart from the Fingerings tab."
         )
         self.design_fingerings.setChecked(model.project.optimizer.design_fingerings)
+        self.voice_fipple = QCheckBox("Optimizer designs the fipple (window, flue)")
+        self.voice_fipple.setToolTip(
+            "Size the window and windway with the bore, within the voicing rules, and keep every "
+            "note's blowing pressure playable. Unchecked: keep the fipple as it is."
+        )
+        self.voice_fipple.setChecked(model.project.optimizer.voice_fipple)
+        self.bore_flare = QCheckBox("Bore may flare into a bell at the foot")
+        self.bore_flare.setToolTip(
+            "Besides cones and cylinders, let the optimizer widen the end of the bore into a "
+            "bell (its length, mouth size and shape are free). The body keeps its radius and "
+            "flares with the bell, at the wall thickness."
+        )
+        self.bore_flare.setChecked(model.project.optimizer.bore_flare)
         self.freeze = QListWidget()
         self.freeze.setMaximumHeight(110)
         self.start_btn = QPushButton("Start")
@@ -132,6 +146,8 @@ class OptimizePanel(QWidget):
         lay = QVBoxLayout(self)
         lay.addLayout(it)
         lay.addWidget(self.design_fingerings)
+        lay.addWidget(self.voice_fipple)
+        lay.addWidget(self.bore_flare)
         lay.addWidget(QLabel("Frozen parameters (checked = held fixed)"))
         lay.addWidget(self.freeze)
         lay.addLayout(row)
@@ -191,6 +207,8 @@ class OptimizePanel(QWidget):
         self.max_iter.setEnabled(not run)
         self.freeze.setEnabled(not run)
         self.design_fingerings.setEnabled(not run)
+        self.voice_fipple.setEnabled(not run)
+        self.bore_flare.setEnabled(not run)
 
     def settings(self) -> Any:
         return self.model.project.optimizer.model_copy(
@@ -198,6 +216,8 @@ class OptimizePanel(QWidget):
                 "max_iterations": self.max_iter.value(),
                 "frozen": self.frozen(),
                 "design_fingerings": self.design_fingerings.isChecked(),
+                "voice_fipple": self.voice_fipple.isChecked(),
+                "bore_flare": self.bore_flare.isChecked(),
             }
         )
 

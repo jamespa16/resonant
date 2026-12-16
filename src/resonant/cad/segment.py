@@ -126,6 +126,12 @@ def body_length_mm(instrument: Instrument, **options: Any) -> float:
     return d.length_mm
 
 
+def _max_diameter(design: Design) -> float:
+    """Widest outer diameter over the whole body (mm), including a flared bell or beads."""
+    zs = np.linspace(design.z_head, design.z_end, 200)
+    return 2.0 * max(design.outer_fn(float(z)) for z in zs)
+
+
 def advise_orientation(
     instrument: Instrument,
     bed: Bed,
@@ -142,10 +148,8 @@ def advise_orientation(
     """
     mat = get_material(material) if material else None
     length = body_length_mm(instrument, **options)
-    diam = 2.0 * max(
-        plan_design(instrument, BuildOptions(**options)).outer_fn(0.0),
-        to_mm(instrument.outer_radius()),
-    )
+    design = plan_design(instrument, BuildOptions(**options))
+    diam = max(_max_diameter(design), 2.0 * to_mm(instrument.outer_radius()))
     notes: list[str] = []
     zl, zlat = bed.limits(True)
     hl, hlat = bed.limits(False)
@@ -205,7 +209,7 @@ def plan_cuts(
     """Choose cut positions (mm along the axis); empty if the body fits as one piece."""
     axial, lateral = bed.limits(vertical)
     axial -= 1.0
-    max_diam = 2.0 * max(design.outer_fn(z) for z in np.linspace(design.z_head, design.z_end, 200))
+    max_diam = _max_diameter(design)
     if max_diam > lateral:
         raise ValueError(
             f"body diameter {max_diam:.1f} mm exceeds the bed's lateral limit {lateral:.1f} mm"

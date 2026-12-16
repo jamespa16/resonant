@@ -121,6 +121,8 @@ class InstrumentSpec:
         resonances: sounding resonance / register (1 = fundamental) per note, length ``N``.
         name, family: instrument labels.
         wall_thickness, head_length, foot_extension: body fields not in the params, m.
+        follow_bore: ``Body.follow_bore`` (the outer radius at a hole is then
+            ``max(outer_radius, bore radius + wall_thickness)``).
     """
 
     excitation_kind: str
@@ -135,6 +137,7 @@ class InstrumentSpec:
     wall_thickness: float = 3e-3
     head_length: float = 30e-3
     foot_extension: float = 0.0
+    follow_bore: bool = False
 
     @property
     def n_holes(self) -> int:
@@ -208,6 +211,7 @@ def to_params(
         wall_thickness=instrument.body.wall_thickness,
         head_length=instrument.body.head_length,
         foot_extension=instrument.body.foot_extension,
+        follow_bore=instrument.body.follow_bore,
     )
     return params, spec
 
@@ -263,6 +267,7 @@ def from_params(params: InstrumentParams, spec: InstrumentSpec) -> Instrument:
             wall_thickness=spec.wall_thickness,
             head_length=spec.head_length,
             foot_extension=spec.foot_extension,
+            follow_bore=spec.follow_bore,
         ),
     )
 

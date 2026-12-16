@@ -11,13 +11,14 @@ matplotlib (``cad`` extra).
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from xml.sax.saxutils import escape
 
-from resonant.cad.mesh import BuildOptions, Design, plan_design
+from resonant.cad.mesh import BuildOptions, Design, FippleHead, fipple_head, plan_design
 from resonant.geometry.instrument import Instrument
 
 Item = tuple[Any, ...]
@@ -87,13 +88,22 @@ def build_drawing(
         "end",
     )
 
-    # side section
+    # side section (front up)
+    head = fipple_head(d)
+    breaks = {d.z_head, d.z_end, 0.0, *[z for z, _ in d.bore_points]}
+    breaks |= {z for z, _ in d.void_head}  # the cavity starts exactly at the plug
+    if d.z_head_end < 0.0:  # the thickened head ends with a step: sample both sides
+        breaks |= {d.z_head_end - 1e-6, d.z_head_end}
+    if head is not None and head.beak is not None:
+        breaks.add(head.beak.z1)
     zs = sorted(
-        {d.z_head, d.z_end, 0.0, *[z for z, _ in d.bore_points]}
-        | {d.z_head + i * d.length_mm / 200.0 for i in range(201)}
+        z
+        for z in breaks | {d.z_head + i * d.length_mm / 200.0 for i in range(201)}
+        if d.z_head <= z <= d.z_end
     )
-    top = [(X(z), y_sec - d.outer_fn(z) * scale) for z in zs]
-    bot = [(X(z), y_sec + d.outer_fn(z) * scale) for z in zs]
+    ext = [d.outer_extent(z) for z in zs]
+    top = [(X(z), y_sec - e[0] * scale) for z, e in zip(zs, ext, strict=True)]
+    bot = [(X(z), y_sec + e[1] * scale) for z, e in zip(zs, ext, strict=True)]
     dr.poly(top + bot[::-1], "#f3ece0", 1.6)
     cav: list[tuple[float, float]] = []
     for z in zs:
@@ -107,6 +117,8 @@ def build_drawing(
             "#ffffff",
             1.2,
         )
+    if head is not None:
+        _draw_fipple_section(dr, d, head, X, y_sec, scale)
     dr.line(margin - 10, y_sec, width - margin + 10, y_sec, 0.6, "8 3 2 3")
     dr.line(X(0), y_sec - rmax * scale - 15, X(0), y_sec + rmax * scale + 15, 0.8, "4 3")
     dr.text(X(0), y_sec - rmax * scale - 20, "x = 0", 10, "middle")
@@ -141,16 +153,26 @@ def build_drawing(
         "Front view (azimuth 0 faces the player's away side)",
         10,
     )
+    half = [e[2] for e in ext]
     dr.poly(
-        [
-            (X(d.z_head), y_front - d.outer_fn(0.0) * scale),
-            (X(d.z_end), y_front - d.outer_fn(0.0) * scale),
-            (X(d.z_end), y_front + d.outer_fn(0.0) * scale),
-            (X(d.z_head), y_front + d.outer_fn(0.0) * scale),
-        ],
+        [(X(z), y_front - w * scale) for z, w in zip(zs, half, strict=True)]
+        + [(X(z), y_front + w * scale) for z, w in zip(zs[::-1], half[::-1], strict=True)],
         "#f3ece0",
         1.2,
     )
+    if head is not None:  # the window, seen from the front
+        z_a, z_b = head.window[0][0], head.edge[0]
+        hw = head.window_width / 2.0
+        dr.poly(
+            [
+                (X(z_a), y_front - hw * scale),
+                (X(z_b), y_front - hw * scale),
+                (X(z_b), y_front + hw * scale),
+                (X(z_a), y_front + hw * scale),
+            ],
+            "#ffffff",
+            1.0,
+        )
     for h in d.holes:
         yc = y_front + h.outer_r * math.sin(h.azimuth) * scale
         dr.circle(X(h.x), yc, h.radius * scale, "#ffffff", 1.2)
@@ -179,6 +201,56 @@ def build_drawing(
                 dr.circle(x0 + i * col, y - 4, 7, fill, 1.2)
             dr.text(x0 + n_h * col, y, str(f.resonance), 11, "middle")
     return dr
+
+
+def _draw_fipple_section(
+    dr: Drawing,
+    d: Design,
+    head: FippleHead,
+    X: Any,
+    y_sec: float,
+    scale: float,
+) -> None:
+    """Windway, window and labium in the side section (mid-plane, front up)."""
+
+    def Y(u: float) -> float:
+        return y_sec - u * scale
+
+    def front(z: float) -> float:
+        return d.outer_extent(z)[0]
+
+    # windway, clipped to the mouth end
+    (z_in, b_in), (z_out, b_out), (_, t_out), (_, t_in) = head.windway
+    f = (d.z_head - z_in) / (z_out - z_in)
+    b0, t0 = b_in + f * (b_out - b_in), t_in + f * (t_out - t_in)
+    way = [(d.z_head, b0), (z_out, b_out), (z_out, t_out), (d.z_head, t0)]
+    dr.poly([(X(z), Y(u)) for z, u in way], "#ffffff", 0.8)
+    # window + labium cut: white fill (covering the outline over the opening), then its walls
+    pad = 1.5 / scale  # outline stroke half-width and then some, in mm
+    pts: list[tuple[float, float]] = []
+    ring = [*head.window, head.window[0]]
+    for (za, ua), (zb, ub) in itertools.pairwise(ring):
+        n = max(1, math.ceil(math.hypot(zb - za, ub - ua) / 0.2))
+        for k in range(n):
+            z = za + (zb - za) * k / n
+            pts.append((z, min(ua + (ub - ua) * k / n, front(z) + pad)))
+    dr.poly([(X(z), Y(u)) for z, u in pts], "#ffffff", 0.0)
+    z_exit = head.window[0][0]
+    r0 = d.bore_r(0.0)
+    z_e, u_e = head.edge
+    # upstream wall: plug face below the windway, block face above it
+    dr.line(X(z_exit), Y(head.window[0][1]), X(z_exit), Y(b_out), 1.2)
+    dr.line(X(z_exit), Y(t_out), X(z_exit), Y(front(z_exit - 1e-6)), 1.2)
+    # labium ramp up to the outer surface
+    tan = math.tan(head.ramp_angle)
+    z_r = z_e
+    while z_r < d.z_end and u_e + (z_r - z_e) * tan < front(z_r):
+        z_r += 0.05
+    dr.line(X(z_e), Y(u_e), X(z_r), Y(front(z_r)), 1.2)
+    # labium undercut down to the bore
+    z_l, u_l = head.window[-1]
+    zb = z_e + (z_l - z_e) * (u_e - r0) / (u_e - u_l)
+    dr.line(X(z_e), Y(u_e), X(zb), Y(r0), 1.2)
 
 
 def render_svg(dr: Drawing) -> str:

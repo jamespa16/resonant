@@ -39,6 +39,18 @@ def register(sub: Any) -> None:
         const=False,
         help="keep the project's fingering chart as it is",
     )
+    p.add_argument(
+        "--voice-fipple",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="design the fipple (window, windway) with the bore (default: the project's setting)",
+    )
+    p.add_argument(
+        "--bore-flare",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="also give the bore a bell flare at the foot (default: the project's setting)",
+    )
     p.add_argument("--out", "-o", type=Path, default=None, help="output (default: in place)")
     p.add_argument("--stl", type=Path, default=None, help="also export a watertight STL here")
     p.add_argument("--quiet", "-q", action="store_true")
@@ -68,6 +80,10 @@ def run(args: argparse.Namespace) -> int:
         upd["optimize_excitation"] = True
     if args.design_fingerings is not None:
         upd["design_fingerings"] = args.design_fingerings
+    if args.voice_fipple is not None:
+        upd["voice_fipple"] = args.voice_fipple
+    if args.bore_flare is not None:
+        upd["bore_flare"] = args.bore_flare
     settings = project.optimizer.model_validate({**project.optimizer.model_dump(), **upd})
     result = optimize(project, settings, progress_printer(args.quiet))
     project = project.model_copy(update={"instrument": result.instrument, "optimizer": settings})

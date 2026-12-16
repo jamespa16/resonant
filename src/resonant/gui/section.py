@@ -31,15 +31,15 @@ class BoreSectionView(QWidget):
         x = np.linspace(0.0, length, 400)
         r = inst.bore.radius(x)
         self.profile = (x * 1e3, r * 1e3)
-        rout = inst.outer_radius() * 1e3
+        rout_x = inst.outer_radius_at(x) * 1e3  # widens with a bell (``body.follow_bore``)
         wall = pg.mkPen("#555555", width=1)
         bore = pg.mkPen("#1f77b4", width=2)
         xs = x * 1e3
         for sign in (1.0, -1.0):
             self.plot.plot(xs, sign * r * 1e3, pen=bore)
-            self.plot.plot([0, length * 1e3], [sign * rout, sign * rout], pen=wall)
-        self.plot.plot([0, 0], [-rout, rout], pen=wall)
-        self.plot.plot([length * 1e3] * 2, [-rout, rout], pen=wall)
+            self.plot.plot(xs, sign * rout_x, pen=wall)
+        self.plot.plot([0, 0], [-rout_x[0], rout_x[0]], pen=wall)
+        self.plot.plot([length * 1e3] * 2, [-rout_x[-1], rout_x[-1]], pen=wall)
         for edge in inst.bore.segment_edges()[1:-1]:
             ri = float(inst.bore.radius(min(edge, length)))
             self.plot.plot([edge * 1e3] * 2, [-ri * 1e3, ri * 1e3], pen=pg.mkPen("#bbbbbb"))
@@ -48,6 +48,7 @@ class BoreSectionView(QWidget):
             rb = float(inst.bore.radius(h.position)) * 1e3
             ri = h.inner_radius * 1e3
             ro = h.radius * 1e3
+            rout = float(inst.outer_radius_at(h.position)) * 1e3
             pen = pg.mkPen("#d62728", width=2)
             for sign in (1.0, -1.0):
                 for side in (-1.0, 1.0):

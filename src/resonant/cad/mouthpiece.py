@@ -10,16 +10,20 @@ Geometry of the fipple head (side section, bore axis horizontal, front/window si
         |  ___________________                          ___
         | |     windway       |\\                       /
         | |  (tapered, h x w) | \\______ jet ______  edge/_______ outer wall
-        | |___________________|  window cut ww wide  \\/
-        |#####plug (closed)###|        /  bore void ........................
-        |#####################|_______/
+        | |___________________|  window cut ww wide  \\/ undercut
+        |#####plug (closed)###|                        \\  bore void ................
+        |#####################|_________________________\\_________________________
 
 * The windway is a rectangular channel in the front wall, ``windway_width`` wide and tapering
   from ``1.5 x windway_height`` at the mouth end to ``windway_height`` at the exit (x = -wl/2).
   Its floor sits 0.6 mm above the top of the bore. It is straight (not curved).
 * The window is a prismatic cut ``window_length`` (axial, centred at x = 0) by ``window_width``.
+  It reaches 0.5 mm into the bore at its sides, so it opens into the bore over its full width.
 * The labium edge is the tip of the wedge at x = +wl/2, at the jet centre line, bevelled outward
-  at ``labium_angle`` from the bore axis.
+  at ``labium_angle`` from the bore axis and undercut below at ``LABIUM_UNDERCUT_ANGLE`` (in
+  :mod:`resonant.cad.mesh`), so the edge is sharp rather than a step down to the bore.
+* Proportions that make the head speak (window / flue, window / bore, windway roof) are in
+  :mod:`resonant.geometry.voicing`; :func:`resonant.cad.check_mesh` warns about them.
 * The bore is closed upstream (plug) at ``-max(head_stub_length, window_length / 2)``; a longer
   stub leaves a closed void under the windway.
 * The head is ``max(body.head_length, windway_length + window_length/2)`` long; if the body head

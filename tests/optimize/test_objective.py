@@ -158,3 +158,47 @@ def test_batch_value_matches(d_problem):
     vals = obj.batch_value(xs)
     for x, v in zip(xs, vals, strict=True):
         assert v == pytest.approx(obj.value_and_grad(x)[0], rel=1e-9)
+
+
+def test_voicing_term(d_problem):
+    from resonant.geometry.voicing import blowing_pressure
+
+    proj, par, st = d_problem
+    res = Objective(proj, par, st).evaluate(par.theta0)
+    # D5-C#7 with a 5 mm window: ~130-1850 Pa, inside the band; only the weak priors remain
+    assert 0.0 <= res["terms"]["voicing"] < 0.02
+    assert blowing_pressure(587.33, 5e-3) == pytest.approx(0.6 * (5 * 587.33 * 5e-3) ** 2)
+    # a band the top notes cannot reach costs about (octaves over)^2 per note
+    st2 = OptimizerSettings(extra={"blowing_pressure_max": 500.0})
+    obj = Objective(proj, par, st2)
+    tight = obj.evaluate(par.theta0)
+    assert tight["terms"]["voicing"] > 0.5
+    # ... and the gradient shortens the window (lower jet velocity for the same pitch)
+    i_w = par.names.index("excitation.window_length")
+    assert tight["grad"][i_w] > 0.0
+    # a zero weight drops the term from the total
+    st3 = OptimizerSettings(weights={"voicing": 0.0})
+    assert Objective(proj, par, st3).evaluate(par.theta0)["loss"] == pytest.approx(
+        res["loss"] - DEFAULT_WEIGHTS["voicing"] * res["terms"]["voicing"], rel=1e-9
+    )
+
+
+def test_bore_flare_objective_gradient(d_problem):
+    proj, _, _ = d_problem
+    st = OptimizerSettings(bore_flare=True)
+    par = Parameterization(proj.instrument, proj.targets, st)
+    obj = Objective(proj, par, st)
+    base = Objective(proj, *d_problem[1:]).evaluate(d_problem[1].theta0)
+    res = obj.evaluate(par.theta0)
+    # no flare at theta0: the same design as without the option
+    np.testing.assert_allclose(res["cents"], base["cents"], atol=1e-6)
+    rng = np.random.default_rng(3)
+    x = par.theta0 + 0.3 * rng.standard_normal(par.size)
+    _, g = obj.value_and_grad(x)
+    assert np.all(np.isfinite(g))
+    for name in ("bore.flare.length", "bore.flare.growth", "bore.flare.shape"):
+        i = par.names.index(name)
+        e = np.zeros(par.size)
+        e[i] = 1e-6
+        fd = (obj.value_and_grad(x + e)[0] - obj.value_and_grad(x - e)[0]) / 2e-6
+        assert g[i] == pytest.approx(fd, rel=2e-3, abs=1e-3)
