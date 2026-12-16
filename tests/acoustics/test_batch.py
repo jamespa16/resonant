@@ -96,7 +96,7 @@ def test_device_resolution():
             resolve_device("gpu")
 
 
-@pytest.mark.skipif(default_gpu() is None, reason="no GPU")
+@pytest.mark.gpu
 def test_gpu_matches_cpu(setup):
     designs, spec, fm = setup
     st = stack_params(designs)

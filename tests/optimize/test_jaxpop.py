@@ -6,7 +6,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from resonant.acoustics.batch import default_gpu
 from resonant.optimize import OptimizerSettings, optimize
 from resonant.optimize.jaxpop import cmaes_blocks, de_blocks
 from resonant.presets import whistle_project
@@ -87,7 +86,7 @@ def test_optimize_float32_population_stage_improves_in_float64_terms():
 
 
 @pytest.mark.slow
-@pytest.mark.skipif(default_gpu() is None, reason="no GPU")
+@pytest.mark.gpu
 def test_cmaes_on_gpu_runs_on_the_gpu_and_matches_cpu_objective():
     import jax
 

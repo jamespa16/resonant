@@ -39,6 +39,7 @@ dev = [
     "ruff>=0.7",
     "mypy>=1.13",
     "pytest-qt>=4.5.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [build-system]
@@ -83,7 +84,12 @@ disallow_incomplete_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# Parallel by default (pytest-xdist; see tests/conftest.py). Workers run JAX on the CPU;
+# GPU tests run serially with `pytest -m gpu`. `-n0` forces a single process.
+addopts = "-ra -n auto --dist worksteal"
+# Dump every thread's stack if one test runs this long (diagnoses hangs).
+faulthandler_timeout = 600
 markers = [
     "slow: long-running tests (optimisation runs, JAX compilation, CAD mesh builds); deselect with -m 'not slow'",
+    "gpu: needs a GPU; skipped without one and under parallel workers (run with `pytest -m gpu`)",
 ]
