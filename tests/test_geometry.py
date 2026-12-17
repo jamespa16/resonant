@@ -173,3 +173,47 @@ def test_tilted_hole_chimney():
         body=Body(outer_radius=0.008),
     )
     np.testing.assert_allclose(inst.chimney_heights(), [0.006, 0.01])
+
+
+def test_body_follows_a_flared_bore():
+    from resonant.geometry.flat import from_params, to_params
+
+    bore = Bore(
+        segments=[
+            Cylinder(length=0.15, radius=0.005),
+            Cone(length=0.05, r_in=0.005, r_out=0.010),
+        ]
+    )
+    holes = [ToneHole(position=0.1, diameter=0.005), ToneHole(position=0.17, diameter=0.005)]
+    with pytest.raises(ValidationError):  # a cylindrical body narrower than the bell
+        Instrument(bore=bore, holes=holes, body=Body(outer_radius=0.008))
+    inst = Instrument(bore=bore, holes=holes, body=Body(outer_radius=0.008, follow_bore=True))
+    np.testing.assert_allclose(inst.outer_radius_at([0.05, 0.17, 0.2]), [0.008, 0.010, 0.013])
+    # chimney: the wall at the hole, 3 mm in the bell instead of 8 - 7 = 1 mm
+    np.testing.assert_allclose(inst.chimney_heights(), [0.003, 0.003])
+    # automatic: sized on the bore up to the last hole, then following the bell
+    auto = Instrument(bore=bore, holes=holes, body=Body(follow_bore=True))
+    assert auto.outer_radius() == pytest.approx(0.007 + 0.003)
+    assert float(auto.outer_radius_at(0.2)) == pytest.approx(0.013)
+    plain = Instrument(bore=bore, holes=holes)
+    assert plain.outer_radius() == pytest.approx(0.013)
+    back = from_params(*to_params(inst))
+    assert back.body.follow_bore
+    np.testing.assert_allclose(back.chimney_heights(), inst.chimney_heights())
+
+
+def test_follow_bore_outer_radius_must_clear_the_bore_up_to_the_last_hole():
+    # a 7 mm bore at the head: a 6 mm body has no wall there, bell or not
+    wide = Bore(segments=[Cylinder(length=0.2, radius=0.007)])
+    holes = [ToneHole(position=0.1, diameter=0.005)]
+    with pytest.raises(ValidationError):
+        Instrument(bore=wide, holes=holes, body=Body(outer_radius=0.006, follow_bore=True))
+    # a bore that widens only past the last hole is fine (the body follows it)
+    bell = Bore(
+        segments=[Cylinder(length=0.15, radius=0.005), Cone(length=0.05, r_in=0.005, r_out=0.01)]
+    )
+    Instrument(bore=bell, holes=holes, body=Body(outer_radius=0.008, follow_bore=True))
+    # but not when it widens before the last hole
+    late = [ToneHole(position=0.19, diameter=0.005)]
+    with pytest.raises(ValidationError):
+        Instrument(bore=bell, holes=late, body=Body(outer_radius=0.008, follow_bore=True))

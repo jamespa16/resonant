@@ -26,11 +26,23 @@ class OptimizerSettings(BaseModel):
             ``{"pitch": 1.0, "smoothness": 0.01}`` (see :mod:`resonant.optimize.objective`).
         extra: free-form options (``cmaes_generations``, ``cmaes_popsize``, ``cmaes_sigma``,
             ``multistart_sigma``, ``min_wall``, ``min_web``, ``max_hole_bore_ratio``,
-            ``initial_theta``, ``adam_lr``).
+            ``initial_theta``, ``adam_lr``, ``blowing_pressure_min``, ``blowing_pressure_max``).
         optimize_chimneys: also optimise an extra chimney height per hole (default off).
         optimize_excitation: also optimise the numeric excitation fields (default off).
+        voice_fipple: design a fipple head with the bore (default on): its window length,
+            window width and flue height are free, within the voicing rules of
+            :mod:`resonant.geometry.voicing` (window width a fraction of the bore diameter,
+            window length / flue height in the usual range), and the ``voicing`` objective term
+            keeps every note's blowing pressure in a playable band. Not for vessel flutes.
         bore_control_points: number of bore radius control points.
         bore_radius_range: bound of the radius offsets as a fraction of the smallest radius.
+        bore_flare: also give the bore a bell flare at the foot, a power-law widening
+            ``growth * u**shape`` over its last ``length`` (``u`` from 0 at the flare start to 1
+            at the foot) on top of the cone / cylinder profile of the radius control points.
+            Its length, mouth growth and shape are free (``bore.flare.*``); the designed body
+            follows the bell (``Body.follow_bore``). Bounds from
+            ``extra`` keys: ``flare_max_length`` (0.3 of the bore length),
+            ``flare_max_growth`` (0.5 of the foot radius). Default off.
         design_fingerings: let the optimizer choose the fingering chart for the target notes
             (see :func:`resonant.optimize.fingerings.design_chart`) instead of keeping the
             instrument's chart. Tuned by ``extra`` keys: ``fingering_complexity_weight`` (1.0:
@@ -51,8 +63,10 @@ class OptimizerSettings(BaseModel):
     extra: dict[str, Any] = Field(default_factory=dict)
     optimize_chimneys: bool = False
     optimize_excitation: bool = False
+    voice_fipple: bool = True
     bore_control_points: int = Field(5, ge=2, le=64)
     bore_radius_range: float = Field(0.25, gt=0.0, lt=0.9)
+    bore_flare: bool = False
     design_fingerings: bool = True
 
 

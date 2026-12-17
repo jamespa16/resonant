@@ -1,0 +1,279 @@
+{
+ "history": [
+  {
+   "name": "snapshot 1",
+   "time": "2026-12-16T05:25:07+00:00",
+   "project": {
+    "schema_version": 3,
+    "metadata": {
+     "name": "D whistle",
+     "description": "Rule-of-thumb 6-hole whistle preset (not optimised).",
+     "author": "",
+     "created": "2026-12-16T00:42:04+00:00",
+     "modified": "2026-12-16T04:52:05+00:00",
+     "resonant_version": "0.1.0.dev0",
+     "tags": []
+    },
+    "targets": {
+     "tonic": "C",
+     "range": {
+      "lowest": "C6",
+      "highest": "C7",
+      "scale": "major_pentatonic"
+     },
+     "temperament": {
+      "name": "equal"
+     },
+     "reference_pitch": 440.0,
+     "tolerance_cents": 5.0,
+     "note_tolerances": {},
+     "timbre": {
+      "brightness": 0.0,
+      "reediness": 0.0,
+      "resistance": 0.0,
+      "weight": 1.0
+     },
+     "ergonomics": {
+      "hand_size": "large",
+      "min_hole_diameter": 0.003
+     }
+    },
+    "instrument": {
+     "name": "D whistle",
+     "family": "whistle",
+     "bore": {
+      "segments": [
+       {
+        "kind": "cone",
+        "length": 0.061874774434148315,
+        "r_in": 0.005982243977008597,
+        "r_out": 0.006953645591092472
+       },
+       {
+        "kind": "cone",
+        "length": 0.061874774434148315,
+        "r_in": 0.006953645591092472,
+        "r_out": 0.007301965083946093
+       },
+       {
+        "kind": "cone",
+        "length": 0.061874774434148336,
+        "r_in": 0.007301965083946093,
+        "r_out": 0.006935074881244916
+       },
+       {
+        "kind": "cone",
+        "length": 0.061874774434148294,
+        "r_in": 0.006935074881244916,
+        "r_out": 0.004206817043172115
+       }
+      ]
+     },
+     "holes": [
+      {
+       "name": "L1",
+       "position": 0.11475222466651022,
+       "diameter": 0.0029910093778065553,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      },
+      {
+       "name": "L2",
+       "position": 0.12906913008597043,
+       "diameter": 0.01164664633876549,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      },
+      {
+       "name": "L3",
+       "position": 0.15679833351571446,
+       "diameter": 0.009976021247560201,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      },
+      {
+       "name": "R1",
+       "position": 0.1804773800389665,
+       "diameter": 0.011999999999972071,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      },
+      {
+       "name": "R2",
+       "position": 0.19595635542222173,
+       "diameter": 0.004958329916624659,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      },
+      {
+       "name": "R3",
+       "position": 0.22495636475665642,
+       "diameter": 0.002991697969979325,
+       "azimuth": 0.0,
+       "tilt": 0.0,
+       "kind": "finger"
+      }
+     ],
+     "excitation": {
+      "kind": "fipple",
+      "window_length": 0.0035067605236574527,
+      "window_width": 0.005970287313154507,
+      "windway_height": 0.000699951707289777,
+      "windway_width": 0.005970287313154507,
+      "windway_length": 0.03,
+      "labium_angle": 0.35,
+      "head_stub_length": 0.0
+     },
+     "fingerings": {
+      "fingerings": [
+       {
+        "note": "C6",
+        "pattern": "ooo|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "D6",
+        "pattern": "xxx|xxx",
+        "resonance": 2
+       },
+       {
+        "note": "E6",
+        "pattern": "xxx|xoo",
+        "resonance": 2
+       },
+       {
+        "note": "G6",
+        "pattern": "xxx|ooo",
+        "resonance": 2
+       },
+       {
+        "note": "A6",
+        "pattern": "xxo|ooo",
+        "resonance": 2
+       },
+       {
+        "note": "C7",
+        "pattern": "xho|ooo",
+        "resonance": 2
+       },
+       {
+        "note": "C4",
+        "pattern": "xxx|xxx",
+        "resonance": 1
+       },
+       {
+        "note": "D4",
+        "pattern": "xxx|xxh",
+        "resonance": 1
+       },
+       {
+        "note": "E4",
+        "pattern": "xxx|xxo",
+        "resonance": 1
+       },
+       {
+        "note": "G4",
+        "pattern": "xxx|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "A4",
+        "pattern": "xxh|xxo",
+        "resonance": 1
+       },
+       {
+        "note": "C5",
+        "pattern": "xox|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "D5",
+        "pattern": "xxx|xxh",
+        "resonance": 1
+       },
+       {
+        "note": "E5",
+        "pattern": "xxx|xoo",
+        "resonance": 1
+       },
+       {
+        "note": "G5",
+        "pattern": "xxx|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "A5",
+        "pattern": "xxo|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "F#5",
+        "pattern": "xxx|xoo",
+        "resonance": 1
+       },
+       {
+        "note": "B5",
+        "pattern": "xoo|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "C#6",
+        "pattern": "ooo|ooo",
+        "resonance": 1
+       },
+       {
+        "note": "F#6",
+        "pattern": "xxx|xoo",
+        "resonance": 2
+       },
+       {
+        "note": "B6",
+        "pattern": "xoo|ooo",
+        "resonance": 2
+       },
+       {
+        "note": "C#7",
+        "pattern": "ooo|ooo",
+        "resonance": 2
+       }
+      ]
+     },
+     "body": {
+      "outer_radius": 0.010042041685210442,
+      "wall_thickness": 0.003,
+      "head_length": 0.03,
+      "foot_extension": 0.0,
+      "follow_bore": false
+     }
+    },
+    "conditions": {
+     "temperature_celsius": 20.0,
+     "relative_humidity": 0.5,
+     "pressure": 101325.0,
+     "co2_fraction": 0.0004
+    },
+    "optimizer": {
+     "method": "auto",
+     "max_iterations": 500,
+     "n_starts": 1,
+     "seed": 0,
+     "frozen": [],
+     "weights": {},
+     "extra": {},
+     "optimize_chimneys": false,
+     "optimize_excitation": false,
+     "voice_fipple": true,
+     "bore_control_points": 5,
+     "bore_radius_range": 0.25,
+     "bore_flare": false,
+     "design_fingerings": true
+    }
+   }
+  }
+ ]
+}

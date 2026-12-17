@@ -19,6 +19,15 @@ Built-in terms (weights from :data:`DEFAULT_WEIGHTS`, overridden by ``settings.w
                          between hole edges on the same side (``extra["min_web"]``, 2 mm), and
                          hole diameter over ``extra["max_hole_bore_ratio"]`` (0.8) x the local
                          bore diameter.
+    ``voicing``          fipple heads (not vessel flutes) only, else 0: mean over target notes of
+                         the squared excess, in octaves of pressure (``log2``), of the blowing
+                         pressure that puts the note at the optimal jet phase
+                         (:func:`resonant.geometry.voicing.blowing_pressure`) outside
+                         ``[extra["blowing_pressure_min"], extra["blowing_pressure_max"]]``
+                         (default :data:`resonant.geometry.voicing.BLOWING_PRESSURE`), plus a weak
+                         pull (:data:`VOICING_PRIOR`) of window length / flue height and window
+                         width / bore diameter towards their typical values, and of the notes'
+                         pressure range towards the middle of the band (log scale).
 
 Pluggable terms
     ``register_term(name, fn, *, weight=1.0)`` adds a term to every objective built afterwards
@@ -60,6 +69,12 @@ from jax import Array
 from resonant.acoustics import playing_frequencies
 from resonant.geometry.fingering import FingeringChart
 from resonant.geometry.flat import InstrumentParams, InstrumentSpec, fingering_matrix
+from resonant.geometry.voicing import (
+    BLOWING_PRESSURE,
+    WINDOW_TO_BORE,
+    WINDOW_TO_FLUE,
+    blowing_pressure,
+)
 from resonant.optimize.parameterization import (
     Layout,
     Parameterization,
@@ -79,6 +94,7 @@ __all__ = [
     "BUILTIN_TERMS",
     "DEFAULT_WEIGHTS",
     "MISSING_NOTE_COST",
+    "VOICING_PRIOR",
     "Objective",
     "TermFn",
     "hand_groups",
@@ -98,8 +114,13 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "hole_uniformity": 1e-3,
     "ergonomics": 10.0,
     "manufacturing": 10.0,
+    "voicing": 1.0,
 }
 BUILTIN_TERMS = tuple(DEFAULT_WEIGHTS)
+
+#: Weight, inside the ``voicing`` term, of the pull towards typical fipple proportions: a ratio
+#: at the edge of its range costs about ``VOICING_PRIOR / 4``.
+VOICING_PRIOR = 0.1
 
 #: Cost of a note whose resonance is missing (per note, before averaging), and of a NaN term.
 MISSING_NOTE_COST = 1.0e3
@@ -180,6 +201,8 @@ class _Config:
     term_spec: InstrumentSpec | None = None
     #: resonances come from ``odata`` (chart override) instead of the static spec
     dynamic_resonances: bool = False
+    #: the excitation is a fipple head (the ``voicing`` term applies)
+    fipple: bool = False
 
 
 def _smooth_abs(x: Array, eps: float = 1e-3) -> Array:
@@ -208,6 +231,29 @@ def pitch_loss(
         per = r * r
     per = jnp.where(found, per, MISSING_NOTE_COST)
     return jnp.sum(mask * per) / jnp.maximum(jnp.sum(mask), 1.0), cents
+
+
+def _voicing(params: InstrumentParams, odata: dict[str, Any], air: AirProperties) -> Array:
+    exc = params.excitation
+    p = blowing_pressure(odata["target"], exc["window_length"], air.rho)
+    over = jnp.log2(p / odata["blowing_pressure_max"])
+    under = jnp.log2(odata["blowing_pressure_min"] / p)
+    per = jnp.square(jnp.maximum(over, 0.0)) + jnp.square(jnp.maximum(under, 0.0))
+    mask = odata["mask"]
+    band = jnp.sum(mask * per) / jnp.maximum(jnp.sum(mask), 1.0)
+    # the notes' pressure range centred in the band (log scale) leaves the most room either way
+    lo = jnp.log2(odata["blowing_pressure_min"])
+    hi = jnp.log2(odata["blowing_pressure_max"])
+    logs = jnp.log2(p)
+    on = mask > 0
+    mid = 0.5 * (jnp.max(jnp.where(on, logs, -jnp.inf)) + jnp.min(jnp.where(on, logs, jnp.inf)))
+    centre = jnp.where(jnp.any(on), (mid - 0.5 * (lo + hi)) / (0.5 * (hi - lo)), 0.0)
+    q_lo, q_typ, q_hi = WINDOW_TO_FLUE
+    b_lo, b_typ, b_hi = WINDOW_TO_BORE
+    q = exc["window_length"] / exc["windway_height"]
+    frac = exc["window_width"] / (2.0 * params.bore_r0[0])
+    prior = jnp.square((q - q_typ) / (q_hi - q_lo)) + jnp.square((frac - b_typ) / (b_hi - b_lo))
+    return band + VOICING_PRIOR * (prior + jnp.square(centre))
 
 
 def _terms(
@@ -255,8 +301,12 @@ def _terms(
             ergo = ergo + _sq_relu(xs[-1] - xs[0] - odata["max_hand_span"])
     out["ergonomics"] = ergo
     # --- manufacturing
-    bore_x, r0, r1 = _bore_arrays(phys["length"], phys["bore_off"], data)
-    wall = (params.outer_radius - jnp.concatenate([r0, r1])) / _MM
+    bore_x, r0, r1 = _bore_arrays(phys["length"], phys["bore_off"], data, phys.get("flare"))
+    r_all = jnp.concatenate([r0, r1])
+    outer = params.outer_radius
+    if spec.follow_bore:  # the body widens around a bell: never thinner than the wall
+        outer = jnp.maximum(outer, r_all + spec.wall_thickness)
+    wall = (outer - r_all) / _MM
     manu = _sq_relu(odata["min_wall"] - wall)
     for a, b in cfg.web_pairs:
         web = x_mm[b] - x_mm[a] - rad_mm[a] - rad_mm[b]
@@ -265,6 +315,11 @@ def _terms(
         rb_mm = _radius_at(bore_x, r0, r1, params.hole_x) / _MM
         manu = manu + _sq_relu(d_mm - odata["max_ratio"] * 2.0 * rb_mm)
     out["manufacturing"] = manu
+    # --- voicing
+    if cfg.fipple:
+        out["voicing"] = _voicing(params, odata, air)
+    else:
+        out["voicing"] = jnp.zeros(())
     # --- pluggable
     for name, fn, _ in cfg.extra_terms:
         tspec = cfg.term_spec or spec
@@ -374,6 +429,8 @@ class Objective:
             "min_wall": float(ex.get("min_wall", spec.wall_thickness * 0.95)) / _MM,
             "min_web": float(ex.get("min_web", 2.0e-3)) / _MM,
             "max_ratio": float(ex.get("max_hole_bore_ratio", 0.8)),
+            "blowing_pressure_min": float(ex.get("blowing_pressure_min", BLOWING_PRESSURE[0])),
+            "blowing_pressure_max": float(ex.get("blowing_pressure_max", BLOWING_PRESSURE[1])),
         }
         weights = {**DEFAULT_WEIGHTS, **settings.weights}
         extra_terms = tuple(
@@ -406,6 +463,7 @@ class Objective:
             web_pairs=tuple(web_pairs),
             term_spec=chart_spec if extra_terms and chart_spec != spec else None,
             dynamic_resonances=chart is not None,
+            fipple=spec.excitation_kind == "fipple" and spec.family != "ocarina",
         )
         self.weights = {**dict(self.cfg.weights), **{n: w for n, _, w in extra_terms}}
         self.n_evaluations = 0

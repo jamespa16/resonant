@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
+    QLabel,
     QScrollArea,
     QSpinBox,
     QTableWidget,
@@ -27,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from resonant.geometry.excitation import Fipple
 from resonant.geometry.instrument import Instrument
 from resonant.gui import style
 from resonant.gui.compute import AnalysisResult, compute_analysis
@@ -212,15 +214,22 @@ class OptimizePage(QWidget):
         c.body.addLayout(grid)
         self.extra_locks = style.label("", "muted", wrap=True)
         c.body.addWidget(self.extra_locks)
-        self.design_fingerings = QCheckBox("Let it choose fingerings too")
-        self.design_fingerings.toggled.connect(self._store_settings)
-        c.body.addWidget(self.design_fingerings)
-        c.body.addWidget(
-            style.label(
-                "Searches cross-fingerings and half-holes. Off: keeps today's chart.",
-                "muted",
-                wrap=True,
-            )
+        self.design_fingerings, _ = self._option(
+            c,
+            "Let it choose fingerings too",
+            "Searches cross-fingerings and half-holes. Off: keeps today's chart.",
+        )
+        self.voice_fipple, self.voice_help = self._option(
+            c,
+            "Let it shape the fipple",
+            "Sizes the window and flue with the bore and keeps every note's blowing pressure "
+            "playable. Off: keeps the fipple as it is.",
+        )
+        self.bore_flare, _ = self._option(
+            c,
+            "Let the bore flare into a bell",
+            "Widens the foot into a bell (its length, mouth and shape are free); the body "
+            "follows it. Off: cones and cylinders only.",
         )
         it = QHBoxLayout()
         it.addWidget(style.label("Max iterations", "muted"))
@@ -329,6 +338,15 @@ class OptimizePage(QWidget):
     def set_frozen(self, names: list[str]) -> None:
         self.model.set_frozen(list(names))
 
+    def _option(self, c: style.Card, text: str, help_text: str) -> tuple[QCheckBox, QLabel]:
+        """A checkbox with a wrapped help line under it, stored in the optimizer settings."""
+        box = QCheckBox(text)
+        box.toggled.connect(self._store_settings)
+        c.body.addWidget(box)
+        help_label = style.label(help_text, "muted", wrap=True)
+        c.body.addWidget(help_label)
+        return box, help_label
+
     def _load_settings(self) -> None:
         o = self.model.project.optimizer
         frozen = set(o.frozen)
@@ -342,6 +360,8 @@ class OptimizePage(QWidget):
         for w, v in (
             (self.max_iter, o.max_iterations),
             (self.design_fingerings, o.design_fingerings),
+            (self.voice_fipple, o.voice_fipple),
+            (self.bore_flare, o.bore_flare),
         ):
             w.blockSignals(True)
             if isinstance(w, QSpinBox):
@@ -359,6 +379,8 @@ class OptimizePage(QWidget):
                 "max_iterations": self.max_iter.value(),
                 "frozen": self.frozen(),
                 "design_fingerings": self.design_fingerings.isChecked(),
+                "voice_fipple": self.voice_fipple.isChecked(),
+                "bore_flare": self.bore_flare.isChecked(),
             }
         )
 
@@ -370,6 +392,11 @@ class OptimizePage(QWidget):
         self.title.setText(f"Optimize the {self.model.project.metadata.name or 'design'}")
         for key, lab in self.now_labels.items():
             lab.setText(group_now(key, inst))
+        fipple = (
+            inst is not None and isinstance(inst.excitation, Fipple) and (inst.family != "ocarina")
+        )
+        self.voice_fipple.setVisible(fipple)
+        self.voice_help.setVisible(fipple)
         self._update_buttons()
 
     # -- run control ------------------------------------------------------------------------
@@ -382,7 +409,13 @@ class OptimizePage(QWidget):
         pending = self.last_result is not None
         self.start_btn.setEnabled(not run and self.model.instrument is not None)
         self.cancel_btn.setEnabled(run)
-        for w in (*self.switches.values(), self.max_iter, self.design_fingerings):
+        for w in (
+            *self.switches.values(),
+            self.max_iter,
+            self.design_fingerings,
+            self.voice_fipple,
+            self.bore_flare,
+        ):
             w.setEnabled(not run)
         for b in (self.apply_btn, self.discard_btn, self.snap_btn, self.again_btn):
             b.setVisible(pending)

@@ -575,3 +575,15 @@ def test_compare_never_blocks_gui_thread(ready, qtbot):
         release.set()
         t.join()
     qtbot.waitUntil(lambda: lp.n_overlays > before, timeout=120_000)
+
+
+def test_optimize_voicing_and_flare_options(window):
+    op = window.optimize_page
+    o = window.model.project.optimizer
+    assert op.voice_fipple.isChecked() == o.voice_fipple
+    assert not op.voice_fipple.isHidden()  # the D whistle has a fipple
+    op.bore_flare.setChecked(True)
+    op.voice_fipple.setChecked(False)
+    o = window.model.project.optimizer
+    assert o.bore_flare and not o.voice_fipple
+    assert op.settings().bore_flare

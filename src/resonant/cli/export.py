@@ -24,6 +24,12 @@ def register(sub: Any) -> None:
     p.add_argument("--joint", choices=("tenon", "oring"), default="tenon")
     p.add_argument("--ream", type=float, default=0.0, help="bore undersize for reaming, mm")
     p.add_argument("--style", choices=("cylinder", "taper", "beads"), default="cylinder")
+    p.add_argument(
+        "--mouthpiece",
+        choices=("beak", "cylinder"),
+        default="beak",
+        help="fipple head shape: recorder-style beak or plain cylinder",
+    )
     p.add_argument("--socket", default=None, help="reed-mouthpiece socket preset name")
     p.set_defaults(func=run)
 
@@ -52,6 +58,7 @@ def run(args: argparse.Namespace) -> int:
     stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", inst.name).strip("_") or "instrument"
     opts: dict[str, Any] = {
         "outer_style": OuterStyle(kind=args.style),
+        "mouthpiece": args.mouthpiece,
         "ream_allowance_mm": args.ream,
         "material": args.material,
         "socket": args.socket,

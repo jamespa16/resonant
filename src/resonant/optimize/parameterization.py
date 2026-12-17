@@ -24,6 +24,35 @@ Parameter names (used by ``OptimizerSettings.frozen`` and in reports)
         cones, splines discretised into frusta) is reproduced exactly at ``theta0``.
     ``excitation.<field>``  numeric excitation fields, multiplicatively bounded to
         ``x0 * exp(±0.4)``. Only free when ``settings.optimize_excitation``.
+    ``bore.flare.*``  bell flare at the foot, only when ``settings.bore_flare``: the radius
+        gains ``growth * u**shape`` with ``u = (x - (L - length)) / length`` clipped to
+        ``[0, 1]``, on top of the control-point profile. ``bore.flare.length`` is a
+        ``sigmoid``-bounded fraction ``[0.03, flare_max_length]`` of ``L``;
+        ``bore.flare.growth`` is ``tanh``-bounded to ``[-g_neg, flare_max_growth * r_foot]``
+        (0 at ``theta0``: no flare; ``g_neg`` is at most the radius-offset bound and adds
+        nothing once the worst-case offset leaves the foot narrower than ``r_min / 2``, so the
+        flare never takes the foot below that or below what the offsets alone give);
+        ``bore.flare.shape`` is ``sigmoid``-bounded to ``[1.5, 6]`` (1 would be a cone,
+        larger is a sharper bell). The tail of the base profile is subdivided into
+        :data:`FLARE_NODES` frusta, denser towards the foot, so the flare is resolved.
+        The body follows the bell (``Body.follow_bore``): the automatic outer radius is sized
+        on the bore without the flare, and around a wider bore the outer surface (and with
+        it the chimneys of holes there) is at ``bore radius + wall_thickness``.
+
+Fipple voicing (``settings.voice_fipple``, default on; fipple heads except vessel flutes)
+    The head is designed with the bore, inside the rules of :mod:`resonant.geometry.voicing`:
+
+    * ``excitation.window_length`` ``W`` is free, bounded as above (``x0 * exp(±0.4)``);
+    * ``excitation.window_width`` is a fraction of the bore diameter at the window,
+      ``sigmoid``-bounded to ``WINDOW_TO_BORE`` (so it follows bore changes);
+      ``windway_width`` keeps its initial ratio to it;
+    * ``excitation.windway_height`` is ``W / q`` with ``q`` ``sigmoid``-bounded to
+      ``WINDOW_TO_FLUE``.
+
+    Bounds are widened to include the initial design, so ``theta0`` still decodes to it.
+    ``windway_width``, ``windway_length`` and ``labium_angle`` are not free (they do not enter
+    the acoustic model); ``head_stub_length`` follows ``optimize_excitation``. Freezing one of
+    the three keeps its initial physical value.
 
 Unnamed holes are called ``H1, H2, ...``. Freezing patterns use :func:`fnmatch.fnmatch`, and a
 pattern also matches every name it is a dotted / indexed prefix of, so ``"hole:L1"`` freezes all
@@ -46,6 +75,7 @@ compiled objective is reused for any design with the same layout.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -60,11 +90,13 @@ from numpy.typing import NDArray
 from resonant.geometry.bore import Bore, Cone, Cylinder
 from resonant.geometry.flat import InstrumentParams, InstrumentSpec, from_params, to_params
 from resonant.geometry.instrument import Instrument
+from resonant.geometry.voicing import WINDOW_TO_BORE, WINDOW_TO_FLUE
 from resonant.optimize.settings import OptimizerSettings
 from resonant.targets import Ergonomics, TargetSpec
 from resonant.units import mm
 
 __all__ = [
+    "FLARE_NODES",
     "Layout",
     "Parameterization",
     "decode",
@@ -74,7 +106,16 @@ __all__ = [
 ]
 
 _EXC_LOG_RANGE = 0.4
+#: Fipple fields that are free / fixed under the voicing map (see the module docstring).
+_VOICED_FREE = ("window_length", "window_width", "windway_height")
+_VOICED_FIXED = ("windway_width", "windway_length", "labium_angle")
 _EPS = 1e-9
+#: Extra base-profile nodes over the longest possible flare (denser towards the foot).
+FLARE_NODES = 24
+_FLARE_MIN_LENGTH = 0.03  # fraction of the bore length
+_FLARE_SHAPE = (1.5, 6.0)
+_FLARE_LENGTH0 = 0.12  # flare length / shape decoded at theta0 (growth 0: no flare)
+_FLARE_SHAPE0 = 3.0
 _SMOOTH_MAX_T = 2e-5  # m, temperature of the smooth max used for the automatic outer radius
 
 
@@ -114,6 +155,9 @@ class Layout:
         exc_keys: excitation field names (order of ``params.excitation``).
         auto_outer: outer radius follows ``smooth-max bore radius + wall`` (else fixed); the
             decoded instrument then gets this value as an explicit ``body.outer_radius``.
+        voiced: the fipple head is parameterised by the voicing rules (module docstring).
+        voice_free: with ``voiced``, whether ``(window_width, windway_height)`` are free.
+        flare: the bore has a bell flare at the foot (``bore.flare.*`` after the excitation).
     """
 
     spec: InstrumentSpec
@@ -126,6 +170,9 @@ class Layout:
     frozen_diameter: tuple[bool, ...]
     exc_keys: tuple[str, ...]
     auto_outer: bool
+    voiced: bool = False
+    voice_free: tuple[bool, bool] = (False, False)
+    flare: bool = False
 
     # z-vector offsets
     @property
@@ -153,6 +200,11 @@ class Layout:
         return 3 * self.n_holes + 1 + self.n_control
 
     @property
+    def i_flare(self) -> int:
+        """Offset of ``bore.flare.(length, growth, shape)`` (only with ``flare``)."""
+        return self.i_exc + len(self.exc_keys)
+
+    @property
     def free_names(self) -> tuple[str, ...]:
         return tuple(self.names[i] for i in self.free)
 
@@ -172,7 +224,8 @@ def decode_physical(theta: Array, data: dict[str, Any], layout: Layout) -> dict[
     """``theta`` -> physical design values (SI), JAX-traceable.
 
     Returns a dict with ``length`` (), ``bore_off`` (K,), ``hole_x`` (H,), ``hole_d`` (H,),
-    ``chimney_extra`` (H,), ``excitation`` (dict of ()).
+    ``chimney_extra`` (H,), ``excitation`` (dict of ()) and, with ``layout.flare``, ``flare``
+    (dict of ``length`` (m), ``growth`` (m) and ``shape``).
     """
     lay = layout
     z = jnp.asarray(data["z0"]).at[jnp.asarray(lay.free, dtype=int)].set(theta)
@@ -183,6 +236,8 @@ def decode_physical(theta: Array, data: dict[str, Any], layout: Layout) -> dict[
         k: data["exc0"][i] * jnp.exp(_EXC_LOG_RANGE * jnp.tanh(z[lay.i_exc + i]))
         for i, k in enumerate(lay.exc_keys)
     }
+    if lay.voiced:
+        _voice(exc, z, off, data, lay)
     # Hole positions: frozen holes are anchors, free holes fill the gaps between anchors.
     xs: list[Array] = [jnp.asarray(data["x0"][j]) for j in range(h)]
     head = jnp.asarray(data["x_lo"])
@@ -197,7 +252,7 @@ def decode_physical(theta: Array, data: dict[str, Any], layout: Layout) -> dict[
     hole_x = jnp.stack(xs) if h else jnp.zeros((0,))
     zc = z[lay.i_chim : lay.i_chim + h]
     chim = data["chim_lo"] + (data["chim_hi"] - data["chim_lo"]) * jax.nn.sigmoid(zc)
-    return {
+    out = {
         "length": length,
         "bore_off": off,
         "hole_x": hole_x,
@@ -205,15 +260,55 @@ def decode_physical(theta: Array, data: dict[str, Any], layout: Layout) -> dict[
         "chimney_extra": chim,
         "excitation": exc,
     }
+    if lay.flare:
+        i = lay.i_flare
+        f_lo, f_hi = data["flare_f_lo"], data["flare_f_hi"]
+        t = jnp.tanh(z[i + 1])
+        p_lo, p_hi = _FLARE_SHAPE
+        out["flare"] = {
+            "length": (f_lo + (f_hi - f_lo) * jax.nn.sigmoid(z[i])) * length,
+            "growth": jnp.where(t >= 0.0, data["flare_g_pos"], data["flare_g_neg"]) * t,
+            "shape": p_lo + (p_hi - p_lo) * jax.nn.sigmoid(z[i + 2]),
+        }
+    return out
 
 
-def _bore_arrays(length: Array, off: Array, data: dict[str, Any]) -> tuple[Array, Array, Array]:
+def _voice(exc: dict[str, Any], z: Array, off: Array, data: dict[str, Any], lay: Layout) -> None:
+    """Fipple voicing map (module docstring): window width and flue height, in place."""
+    keys = lay.exc_keys
+    free_width, free_height = lay.voice_free
+    if free_width:
+        r_head = data["base_r0"][0] + jnp.asarray(data["w_nodes"])[0] @ off
+        s = jax.nn.sigmoid(z[lay.i_exc + keys.index("window_width")])
+        frac = data["b_lo"] + (data["b_hi"] - data["b_lo"]) * s
+        exc["window_width"] = frac * 2.0 * r_head
+        exc["windway_width"] = exc["window_width"] * data["windway_ratio"]
+    if free_height:
+        s = jax.nn.sigmoid(z[lay.i_exc + keys.index("windway_height")])
+        exc["windway_height"] = exc["window_length"] / (
+            data["q_lo"] + (data["q_hi"] - data["q_lo"]) * s
+        )
+
+
+def _bore_arrays(
+    length: Array, off: Array, data: dict[str, Any], flare: dict[str, Array] | None = None
+) -> tuple[Array, Array, Array]:
     scale = length / data["len0"]
     bore_x = jnp.asarray(data["node_x0"]) * scale
     off_nodes = jnp.asarray(data["w_nodes"]) @ off
+    if flare is not None:
+        off_nodes = off_nodes + flare_offset(bore_x, length, flare)
     r0 = jnp.asarray(data["base_r0"]) + off_nodes[:-1]
     r1 = jnp.asarray(data["base_r1"]) + off_nodes[1:]
     return bore_x, r0, r1
+
+
+def flare_offset(x: Array, length: Array, flare: dict[str, Array]) -> Array:
+    """Radius added by the bell flare at axial positions ``x`` (see the module docstring)."""
+    u = jnp.clip((x - (length - flare["length"])) / flare["length"], 0.0, 1.0)
+    inside = u > 0.0
+    # u**shape with a safe base: the gradient w.r.t. ``shape`` is finite where u == 0
+    return flare["growth"] * jnp.where(inside, jnp.where(inside, u, 1.0) ** flare["shape"], 0.0)
 
 
 def _radius_at(bore_x: Array, r0: Array, r1: Array, x: Array) -> Array:
@@ -232,7 +327,8 @@ def assemble(
     the sensitivity analysis differentiates w.r.t. diameters in physical units.
     """
     lay = layout
-    bore_x, r0, r1 = _bore_arrays(phys["length"], phys["bore_off"], data)
+    flare = phys.get("flare")
+    bore_x, r0, r1 = _bore_arrays(phys["length"], phys["bore_off"], data, flare)
     x = phys["hole_x"]
     rb = _radius_at(bore_x, r0, r1, x) if lay.n_holes else jnp.zeros((0,))
     if hole_d is None:
@@ -240,13 +336,25 @@ def assemble(
     rad = 0.5 * hole_d
     if lay.auto_outer:
         # smooth max (exact when all radii tie, e.g. a cylinder) keeps gradients continuous
-        r_all = jnp.concatenate([r0, r1])
+        bx, b0, b1 = bore_x, r0, r1
+        if flare is not None:  # the body is sized without the bell, which it follows
+            bx, b0, b1 = _bore_arrays(phys["length"], phys["bore_off"], data)
+        r_all = jnp.concatenate([b0, b1])
+        w = jnp.ones_like(r_all)
+        if lay.spec.follow_bore and lay.n_holes:
+            # as Instrument.outer_radius(): only the bore up to the last hole counts
+            xl = x[-1]
+            r_all = jnp.concatenate([r_all, _radius_at(bx, b0, b1, xl)[None]])
+            w = jnp.concatenate([bx[:-1] <= xl, bx[1:] <= xl, jnp.ones(1, bool)]).astype(
+                r_all.dtype
+            )
         t = _SMOOTH_MAX_T
-        smax = t * jax.nn.logsumexp(r_all / t) - t * jnp.log(r_all.shape[0])
+        smax = t * jax.nn.logsumexp(r_all / t, b=w) - t * jnp.log(jnp.sum(w))
         outer = smax + lay.spec.wall_thickness
     else:
         outer = jnp.asarray(data["outer0"])
-    chim = (outer - rb) / jnp.cos(jnp.asarray(data["tilt"])) + phys["chimney_extra"]
+    outer_h = jnp.maximum(outer, rb + lay.spec.wall_thickness) if lay.spec.follow_bore else outer
+    chim = (outer_h - rb) / jnp.cos(jnp.asarray(data["tilt"])) + phys["chimney_extra"]
     return InstrumentParams(
         bore_x=bore_x,
         bore_r0=r0,
@@ -302,6 +410,8 @@ class Parameterization:
         ergo = targets.ergonomics if targets is not None else Ergonomics()
         self.initial = instrument
         params0, spec = to_params(instrument)
+        if settings.bore_flare:
+            spec = dataclasses.replace(spec, follow_bore=True)
         self.params0 = params0
         h = spec.n_holes
         k = max(2, int(settings.bore_control_points))
@@ -313,18 +423,36 @@ class Parameterization:
         names += [f"bore.radius[{i}]" for i in range(k)]
         exc_keys = tuple(params0.excitation.keys())
         names += [f"excitation.{key}" for key in exc_keys]
+        flare = bool(settings.bore_flare)
+        if flare:
+            names += ["bore.flare.length", "bore.flare.growth", "bore.flare.shape"]
 
         def frozen(name: str) -> bool:
             return any(name_matches(name, p) for p in settings.frozen)
 
+        voiced = (
+            settings.voice_fipple and spec.excitation_kind == "fipple" and spec.family != "ocarina"
+        )
+
         def enabled(name: str) -> bool:
             if name.endswith(".chimney"):
                 return settings.optimize_chimneys
+            if voiced and name.startswith("excitation."):
+                field = name.removeprefix("excitation.")
+                if field in _VOICED_FREE:
+                    return True
+                if field in _VOICED_FIXED:
+                    return False
             if name.startswith("excitation."):
                 return settings.optimize_excitation
             return True
 
         free = tuple(i for i, n in enumerate(names) if enabled(n) and not frozen(n))
+        free_names = {names[i] for i in free}
+        voice_free = (
+            voiced and "excitation.window_width" in free_names,
+            voiced and "excitation.windway_height" in free_names,
+        )
         frozen_pos = tuple(frozen(names[j]) for j in range(h))
         frozen_diam = tuple(frozen(names[h + j]) for j in range(h))
 
@@ -352,11 +480,18 @@ class Parameterization:
         br0 = np.asarray(params0.bore_r0, dtype=float)
         br1 = np.asarray(params0.bore_r1, dtype=float)
         ctrl = np.linspace(0.0, len0, k)
+        flare_f_hi = float(settings.extra.get("flare_max_length", 0.3))
+        if flare and not _FLARE_MIN_LENGTH < flare_f_hi < 1.0:
+            raise ValueError(f"flare_max_length must be in ({_FLARE_MIN_LENGTH}, 1)")
+        # extra nodes over the flare region, spaced quadratically (denser towards the foot)
+        v = np.linspace(0.0, 1.0, FLARE_NODES + 1)[1:-1]
+        flare_cuts = len0 * (1.0 - flare_f_hi * v**2) if flare else np.zeros(0)
+        cut_x = np.unique(np.concatenate([ctrl, flare_cuts]))
         nodes_x = [bx[0]]
         nr0: list[float] = []
         nr1: list[float] = []
         for i in range(len(br0)):
-            cuts = [c for c in ctrl if bx[i] + 1e-9 < c < bx[i + 1] - 1e-9]
+            cuts = [c for c in cut_x if bx[i] + 1e-9 < c < bx[i + 1] - 1e-9]
             pts = [bx[i], *cuts, bx[i + 1]]
             for a, b in itertools.pairwise(pts):
                 ta = (a - bx[i]) / (bx[i + 1] - bx[i])
@@ -367,7 +502,7 @@ class Parameterization:
         node_x0 = np.asarray(nodes_x)
         w_nodes = _interp_matrix(node_x0, ctrl)
         chim_wall = (
-            (float(params0.outer_radius) - np.asarray(_np_radius(bx, br0, br1, x0)))
+            _np_wall(float(params0.outer_radius), _np_radius(bx, br0, br1, x0), spec)
             / np.cos(np.asarray(params0.hole_tilt))
             if h
             else np.zeros(0)
@@ -400,6 +535,8 @@ class Parameterization:
             "pad_ratio": np.asarray(params0.hole_pad_radius) / np.maximum(rad0, _EPS),
             "outer0": float(params0.outer_radius),
             "exc0": np.asarray([float(v) for v in params0.excitation.values()]),
+            **_voicing_bounds(params0, voiced),
+            **_flare_bounds(params0, settings, flare_f_hi, r_min, flare),
             "ctrl_x0": ctrl,
             "r_max0": r_max,
             "z0": np.zeros(len(names)),
@@ -429,6 +566,9 @@ class Parameterization:
             frozen_diameter=frozen_diam,
             exc_keys=exc_keys,
             auto_outer=instrument.body.outer_radius is None,
+            voiced=voiced,
+            voice_free=voice_free,
+            flare=flare,
         )
         self._np = data
         data["z0"] = self._z_from(instrument, use_base=True)
@@ -496,7 +636,12 @@ class Parameterization:
                 upd["pad_diameter"] = None
             holes.append(h_new.model_copy(update=upd))
         # an explicit outer radius keeps the chimneys consistent with the optimised design
-        body = init.body.model_copy(update={"outer_radius": float(params.outer_radius)})
+        body = init.body.model_copy(
+            update={
+                "outer_radius": float(params.outer_radius),
+                "follow_bore": self.spec.follow_bore,
+            }
+        )
         excitation = init.excitation.model_copy(
             update={k: float(v) for k, v in params.excitation.items()}
         )
@@ -514,7 +659,7 @@ class Parameterization:
         """Inverse map: ``theta`` of ``instrument`` (same hole count and excitation kind).
 
         Values outside the bounds are clipped. The bore is projected onto the control-point
-        offsets (exact for the initial design).
+        offsets (exact for the initial design); the bell flare, if any, decodes to none.
         """
         return self._z_from(instrument, use_base=False)[list(self.layout.free)]
 
@@ -566,7 +711,9 @@ class Parameterization:
             dd = 2.0 * np.asarray(params.hole_radius)
             d_hi = np.maximum(np.minimum(d["d_hi_ergo"], 2.0 * rb), d["d_lo"] * 1.01)
             z[lay.i_diam : lay.i_diam + h] = _logit((dd - d["d_lo"]) / (d_hi - d["d_lo"]))
-            wall = (float(params.outer_radius) - rb) / np.cos(np.asarray(params.hole_tilt))
+            wall = _np_wall(float(params.outer_radius), rb, lay.spec) / np.cos(
+                np.asarray(params.hole_tilt)
+            )
             extra = np.asarray(params.hole_chimney) - wall
             z[lay.i_chim : lay.i_chim + h] = _logit(
                 (extra - d["chim_lo"]) / (d["chim_hi"] - d["chim_lo"])
@@ -577,7 +724,77 @@ class Parameterization:
             safe = np.where(ok, exc, 1.0) / np.where(ok, d["exc0"], 1.0)
             ratio = np.clip(np.log(safe) / _EXC_LOG_RANGE, -1 + 1e-12, 1 - 1e-12)
             z[lay.i_exc : lay.i_exc + len(exc)] = np.arctanh(ratio)
+        if lay.voiced:
+            e = {k: float(v) for k, v in params.excitation.items()}
+            if lay.voice_free[0]:
+                frac = e["window_width"] / (2.0 * float(params.bore_r0[0]))
+                i = lay.i_exc + lay.exc_keys.index("window_width")
+                z[i] = float(_logit((frac - d["b_lo"]) / (d["b_hi"] - d["b_lo"])))
+            if lay.voice_free[1]:
+                q = e["window_length"] / e["windway_height"]
+                i = lay.i_exc + lay.exc_keys.index("windway_height")
+                z[i] = float(_logit((q - d["q_lo"]) / (d["q_hi"] - d["q_lo"])))
+        if lay.flare:
+            # no flare (growth 0); a flare already in ``instrument`` is not projected back
+            i = lay.i_flare
+            f = (_FLARE_LENGTH0 - d["flare_f_lo"]) / (d["flare_f_hi"] - d["flare_f_lo"])
+            z[i] = float(_logit(f))
+            p_lo, p_hi = _FLARE_SHAPE
+            z[i + 2] = float(_logit((_FLARE_SHAPE0 - p_lo) / (p_hi - p_lo)))
         return z
+
+
+def _voicing_bounds(params0: InstrumentParams, voiced: bool) -> dict[str, float]:
+    """Data of the fipple voicing map: rule bounds widened to include the initial design."""
+    if not voiced:
+        return {}
+    e = {k: float(v) for k, v in params0.excitation.items()}
+    frac0 = e["window_width"] / (2.0 * float(params0.bore_r0[0]))
+    q0 = e["window_length"] / e["windway_height"]
+    b_lo, _, b_hi = WINDOW_TO_BORE
+    q_lo, _, q_hi = WINDOW_TO_FLUE
+    return {
+        "b_lo": min(b_lo, frac0 * 0.999),
+        "b_hi": max(b_hi, frac0 * 1.001),
+        "q_lo": min(q_lo, q0 * 0.999),
+        "q_hi": max(q_hi, q0 * 1.001),
+        "windway_ratio": e["windway_width"] / e["window_width"],
+    }
+
+
+def _flare_bounds(
+    params0: InstrumentParams,
+    settings: OptimizerSettings,
+    f_hi: float,
+    r_min: float,
+    flare: bool,
+) -> dict[str, float]:
+    """Data of the flare map (module docstring)."""
+    if not flare:
+        return {}
+    r_foot = float(params0.bore_r1[-1])
+    g_max = float(settings.extra.get("flare_max_growth", 0.5))
+    if g_max <= 0.0:
+        raise ValueError("flare_max_growth must be positive")
+    # The foot is also moved by the radius offsets (down to -range * r_min), so the contraction
+    # only gets what is left above a floor of half the narrowest bore radius (never negative).
+    # (Offsets alone can pass that floor when the range exceeds 0.5; then the flare adds nothing.)
+    range_r = float(settings.bore_radius_range) * r_min
+    g_neg = max(0.0, min(range_r, r_foot - range_r - 0.5 * r_min))
+    return {
+        "flare_f_lo": _FLARE_MIN_LENGTH,
+        "flare_f_hi": f_hi,
+        "flare_g_pos": g_max * r_foot,
+        "flare_g_neg": g_neg,
+    }
+
+
+def _np_wall(outer: float, rb: NDArray[np.float64], spec: InstrumentSpec) -> NDArray[np.float64]:
+    """Wall thickness at bore radii ``rb`` (the body may follow a wider bore)."""
+    rb = np.asarray(rb, dtype=float)
+    if spec.follow_bore:
+        return np.maximum(outer, rb + spec.wall_thickness) - rb
+    return outer - rb
 
 
 def _np_radius(
