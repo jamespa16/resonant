@@ -274,6 +274,7 @@ def test_save_open_recent_and_history(window, tmp_path):
 def test_compare_overlay(ready, qtbot):
     w = ready
     lp = w.listen_page
+    w.go("listen")
     lp.take_snapshot()
     w.geometry_panel.hole_table.item(2, 2).setText("4.0")
     lp.set_ab(1, 0)
@@ -552,6 +553,7 @@ def test_compare_never_blocks_gui_thread(ready, qtbot):
 
     w = ready
     lp = w.listen_page
+    w.go("listen")
     lp.set_ab(0, 0)
     release = threading.Event()
     held = threading.Event()
@@ -587,3 +589,95 @@ def test_optimize_voicing_and_flare_options(window):
     o = window.model.project.optimizer
     assert o.bore_flare and not o.voice_fipple
     assert op.settings().bore_flare
+
+
+# -- review fixes ---------------------------------------------------------------------------
+def test_goals_key_change_keeps_project_settings(window):
+    from resonant.gui.goals_page import rekey
+
+    p = window.model.project
+    p = p.model_copy(
+        update={
+            "conditions": p.conditions.model_copy(update={"temperature_celsius": 30.0}),
+            "calibration": "my-profile",
+            "metadata": p.metadata.model_copy(update={"author": "someone"}),
+        }
+    )
+    c = rekey(p, "C")
+    assert c.targets.tonic == "C"
+    assert c.conditions.temperature_celsius == 30.0
+    assert c.calibration == "my-profile"
+    assert c.metadata.author == "someone"
+    assert c.metadata.name == "C whistle"  # still named after the preset: follows the key
+    named = rekey(
+        p.model_copy(update={"metadata": p.metadata.model_copy(update={"name": "Mine"})}), "C"
+    )
+    assert named.metadata.name == "Mine"
+
+
+def test_goals_edit_keeps_unrounded_reference(window):
+    g = window.goals_page
+    t = window.model.project.targets
+    window.model.set_targets(t.model_copy(update={"reference_pitch": 415.2547}), "ref")
+    g.hands.buttons["large"].click()
+    t = window.model.project.targets
+    assert t.ergonomics.hand_size == "large"
+    assert t.reference_pitch == 415.2547
+
+
+def test_audio_overlapping_save_and_play(window, qtbot, monkeypatch, tmp_path):
+    import time
+
+    from resonant import synth
+
+    def slow_note(*_a, **_k):
+        time.sleep(0.3)
+        return np.zeros(4410)
+
+    monkeypatch.setattr(synth, "synthesize_note", slow_note)
+    monkeypatch.setattr(synth, "play", lambda *a, **k: None)
+    saved = tmp_path / "saved.wav"
+    window.player.save([(window.model.project, "D5")], duration=0.1, path=saved)
+    window.player.play([("tone", 440.0)], duration=0.1)
+    window.player.wait()
+    qtbot.waitUntil(lambda: window.player.last_status == "Played.", timeout=10_000)
+    assert saved.exists()
+    assert not window.player._tasks
+
+
+def test_print_export_refuses_body_that_does_not_fit(window, tmp_path):
+    pp = window.print_page
+    pp.s.bed = (15.0, 15.0, 15.0)
+    pp.s.fmt = "stl"
+    with pytest.raises(ValueError, match="cannot fit"):
+        pp.do_export(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_listen_page_idle_while_hidden(window):
+    lp = window.listen_page
+    assert not lp.active
+    n = lp.n_overlays
+    window.model.take_snapshot("x")
+    lp.update_overlay()
+    assert lp.n_overlays == n and not lp._running and not lp._timer.isActive()
+
+
+def test_optimize_failed_continuation_keeps_result(window, qtbot, monkeypatch):
+    import resonant.optimize as opt
+
+    monkeypatch.setattr(opt, "optimize", _fake_optimize())
+    op = window.optimize_page
+    _run(op, qtbot)
+    first = op.last_result
+
+    def boom(*_a, **_k):
+        raise FloatingPointError("loss is NaN")
+
+    monkeypatch.setattr(opt, "optimize", boom)
+    op.run_again()
+    qtbot.waitUntil(lambda: not op.running and op.outcome != "running", timeout=10_000)
+    assert op.last_result is first
+    assert op.outcome == "pending"
+    assert "previous result" in op.status.text()
+    assert op.apply_btn.isVisibleTo(op)

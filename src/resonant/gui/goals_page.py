@@ -121,7 +121,12 @@ def preset_name(project: Project) -> str | None:
 
 
 def rekey(project: Project, key: str) -> Project:
-    """The project's preset rebuilt in ``key``, keeping the tuning, hand and sound goals."""
+    """The project with its preset instrument rebuilt in ``key``.
+
+    Only the instrument and the target notes change: tuning, hand and sound goals, optimizer
+    settings, metadata, physical conditions and the calibration profile are kept. A project
+    still named after its preset (``D whistle``) is renamed to match (``C whistle``).
+    """
     from resonant.presets import PRESETS
 
     name = preset_name(project)
@@ -138,7 +143,21 @@ def rekey(project: Project, key: str) -> Project:
             "ergonomics": t.ergonomics,
         }
     )
-    return new.model_copy(update={"targets": targets, "optimizer": project.optimizer})
+    metadata = project.metadata
+    if metadata.name == PRESETS[name](t.tonic, None).metadata.name:
+        metadata = metadata.model_copy(update={"name": new.metadata.name})
+    return project.model_copy(
+        update={"instrument": new.instrument, "targets": targets, "metadata": metadata}
+    )
+
+
+def _spin_value(box: QDoubleSpinBox, current: float) -> float:
+    """The box's value, or ``current`` if the box only shows ``current`` rounded.
+
+    Writing the rounded display value back would change a goal nobody edited.
+    """
+    shown = round(current, box.decimals())
+    return current if abs(box.value() - shown) < 1e-9 else box.value()
 
 
 class GoalsPage(QWidget):
@@ -248,11 +267,11 @@ class GoalsPage(QWidget):
         self.temperament.addItems(list(get_args(TemperamentName)))
         self.reference = QDoubleSpinBox()
         self.reference.setRange(300.1, 499.9)
-        self.reference.setDecimals(1)
+        self.reference.setDecimals(3)
         self.reference.setSuffix(" Hz")
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setRange(0.1, 200.0)
-        self.tolerance.setDecimals(1)
+        self.tolerance.setDecimals(2)
         self.tolerance.setPrefix("±")
         self.tolerance.setSuffix(" cents")
         for text, w in (
@@ -491,14 +510,18 @@ class GoalsPage(QWidget):
             temp["custom_cents"] = [
                 float(x) for x in self.custom_cents.text().replace(",", " ").split()
             ]
+        timbre = cur.timbre.model_dump(mode="python")
         d.update(
             temperament=temp,
-            reference_pitch=self.reference.value(),
-            tolerance_cents=self.tolerance.value(),
+            reference_pitch=_spin_value(self.reference, cur.reference_pitch),
+            tolerance_cents=_spin_value(self.tolerance, cur.tolerance_cents),
             note_tolerances=parse_note_tolerances(self.note_tols.text()),
             timbre={
-                **{k: s.value() / 100.0 for k, s in self.sliders.items()},
-                "weight": self.weight.value(),
+                **{
+                    k: timbre[k] if s.value() == round(100 * timbre[k]) else s.value() / 100.0
+                    for k, s in self.sliders.items()
+                },
+                "weight": _spin_value(self.weight, cur.timbre.weight),
             },
         )
         d["ergonomics"]["hand_size"] = self.hands.current() or cur.ergonomics.hand_size

@@ -149,6 +149,7 @@ class OptimizePage(QWidget):
         self.base: Project | None = None  # the design the run started from
         self.before: AnalysisResult | None = None
         self.after: AnalysisResult | None = None
+        self._prev: tuple[Any, AnalysisResult | None] | None = None
         self.iterations: list[int] = []
         self.losses: list[float] = []
         self._offset = 0
@@ -434,6 +435,9 @@ class OptimizePage(QWidget):
         if not keep_history:
             self.iterations, self.losses, self._offset = [], [], 0
             self.curve.setData([], [])
+        # A run continued from a pending result keeps it until the new run succeeds, so a
+        # failed or unavailable run can hand it back for review.
+        self._prev = (self.last_result, self.after) if self.last_result is not None else None
         self.last_result = None
         self.outcome = "running"
         self.after = None
@@ -509,6 +513,7 @@ class OptimizePage(QWidget):
         self.status.setText(f"Iteration {iteration + self._offset}, loss {loss:.4g}")
 
     def _on_result(self, result: Any) -> None:
+        self._prev = None
         self.last_result = result
         self.outcome = "pending"
         if not self.losses and getattr(result, "history", None):
@@ -519,7 +524,8 @@ class OptimizePage(QWidget):
         base = self.base or self.model.project
         task = _ReviewTask(base, base.model_copy(update={"instrument": result.instrument}))
         task.signals.done.connect(self._on_review)
-        self._tasks = [task]
+        task.signals.done.connect(lambda *_: self._tasks.remove(task))
+        self._tasks.append(task)  # kept until it reports back
         self._pool.start(task)
         self._show_review()
 
@@ -532,14 +538,22 @@ class OptimizePage(QWidget):
         self._show_review()
 
     def _on_unavailable(self, msg: str) -> None:
-        self.outcome = ""
-        self.status.setText(f"Optimizer not available yet: {msg}")
-        self._show_review()
+        self._run_ended(f"Optimizer not available yet: {msg}")
 
     def _on_failed(self, msg: str) -> None:
+        self._run_ended(f"Optimization failed: {msg}")
+
+    def _run_ended(self, text: str) -> None:
+        """A run ended without a result: bring back the result it continued from, if any."""
         self.outcome = ""
-        self.status.setText(f"Optimization failed: {msg}")
+        if self._prev is not None:
+            self.last_result, self.after = self._prev
+            self._prev = None
+            self.outcome = "pending"
+            text += " The previous result is still here to review."
+        self.status.setText(text)
         self._show_review()
+        self._update_buttons()
 
     def _on_thread_finished(self) -> None:
         self._update_buttons()

@@ -82,18 +82,25 @@ class Check:
     detail: str
 
 
-def run_checks(inst: Instrument, s: PrintSettings) -> tuple[Any, Any, list[Check]]:
-    """Plan and design checks (fast). Returns ``(plan, design_report, checks)``."""
-    from resonant.cad import Bed, JointSpec, check_design, plan_print
+def make_plan(inst: Instrument, s: PrintSettings) -> Any:
+    """How the body splits for the bed (fast: no mesh); see :func:`resonant.cad.plan_print`."""
+    from resonant.cad import Bed, JointSpec, plan_print
 
-    opts = s.build_options()
-    plan = plan_print(
+    return plan_print(
         inst,
         Bed(*s.bed),
         orientation=s.orientation,  # type: ignore[arg-type]
         joint=JointSpec(kind=s.joint),  # type: ignore[arg-type]
-        **opts,
+        **s.build_options(),
     )
+
+
+def run_checks(inst: Instrument, s: PrintSettings) -> tuple[Any, Any, list[Check]]:
+    """Plan and design checks (fast). Returns ``(plan, design_report, checks)``."""
+    from resonant.cad import check_design
+
+    opts = s.build_options()
+    plan = make_plan(inst, s)
     from resonant.cad.mesh import BuildOptions
 
     rep = check_design(inst, material=s.material, options=BuildOptions(**opts))
@@ -146,6 +153,7 @@ def run_checks(inst: Instrument, s: PrintSettings) -> tuple[Any, Any, list[Check
 
 class _Signals(QObject):
     done = Signal(object, object)  # key, result (list of (watertight, bodies)) or Exception
+    finished = Signal()  # always last
 
 
 class _MeshTask(QRunnable):
@@ -155,6 +163,12 @@ class _MeshTask(QRunnable):
         self.signals = _Signals()
 
     def run(self) -> None:
+        try:
+            self._run()
+        finally:
+            self.signals.finished.emit()
+
+    def _run(self) -> None:
         try:
             from resonant.cad import Bed, JointSpec, build_solid, segment_instrument
 
@@ -721,8 +735,10 @@ class PrintPage(QWidget):
 
         task = _MeshTask(self._mesh_key, inst, copy(self.s), len(self.plan.pieces))
         task.signals.done.connect(self._on_mesh)
+        # Keep every queued or running task until it reports back: dropping one early lets
+        # its signals object be collected before it emits.
+        task.signals.finished.connect(lambda: self._tasks.remove(task))
         self._tasks.append(task)
-        self._tasks = self._tasks[-2:]
         self._pool.start(task)
 
     def _on_mesh(self, key: object, result: object) -> None:
@@ -766,7 +782,13 @@ class PrintPage(QWidget):
         opts = self.s.build_options()
         written: list[Path] = []
         lines: list[str] = []
-        split = fmt in ("stl", "3mf") and self.plan is not None and len(self.plan.pieces) > 1
+        split = False
+        if fmt in ("stl", "3mf"):
+            plan = make_plan(inst, self.s)  # fresh: self.plan may predate a failed update
+            if plan.error or not plan.pieces:
+                reason = plan.error or "no pieces were planned"
+                raise ValueError(f"cannot fit the body on this printer: {reason}")
+            split = len(plan.pieces) > 1
         if split:
             pieces = segment_instrument(
                 inst,

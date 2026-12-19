@@ -58,18 +58,28 @@ def render_clip(parts: Sequence[Part], duration: float) -> NDArray[np.float64]:
 
 
 class _Signals(QObject):
-    done = Signal(object, bool)
+    done = Signal(object, bool, object)  # signal, played, path to save to (or None)
     failed = Signal(str)
     unavailable = Signal(str, object)
+    finished = Signal()  # always last, whatever happened
 
 
 class _Task(QRunnable):
-    def __init__(self, parts: Sequence[Part], duration: float, play: bool) -> None:
+    def __init__(
+        self, parts: Sequence[Part], duration: float, play: bool, save_to: Path | None
+    ) -> None:
         super().__init__()
         self.parts, self.duration, self.play = list(parts), duration, play
+        self.save_to = save_to
         self.signals = _Signals()
 
     def run(self) -> None:
+        try:
+            self._run()
+        finally:
+            self.signals.finished.emit()
+
+    def _run(self) -> None:
         from resonant import synth
 
         try:
@@ -86,7 +96,7 @@ class _Task(QRunnable):
             except Exception as exc:
                 self.signals.failed.emit(f"{type(exc).__name__}: {exc}")
                 return
-        self.signals.done.emit(sig, self.play)
+        self.signals.done.emit(sig, self.play, self.save_to)
 
 
 class AudioPlayer(QObject):
@@ -102,8 +112,9 @@ class AudioPlayer(QObject):
         self.last_status = ""
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
+        #: tasks queued or running; each is kept until it reports back, so its signals
+        #: object is not collected before it emits
         self._tasks: list[_Task] = []
-        self._save_to: Path | None = None
         self.status.connect(self._remember)
 
     def _remember(self, s: str) -> None:
@@ -134,13 +145,13 @@ class AudioPlayer(QObject):
         if not parts:
             self.status.emit("Nothing to play.")
             return
-        self._save_to = save_to
         self.status.emit(f"Synthesizing {label}..." if label else "Synthesizing...")
-        task = _Task(parts, duration, play)
+        task = _Task(parts, duration, play, save_to)
         task.signals.done.connect(self._on_done)
         task.signals.failed.connect(lambda m: self.status.emit(f"Synthesis failed: {m}"))
         task.signals.unavailable.connect(self._on_unavailable)
-        self._tasks = [task]
+        task.signals.finished.connect(lambda: self._tasks.remove(task))
+        self._tasks.append(task)
         self._pool.start(task)
 
     def _write(self, sig: NDArray[np.float64], path: Path) -> None:
@@ -148,11 +159,11 @@ class AudioPlayer(QObject):
 
         synth.render_wav(sig, synth.DEFAULT_SAMPLE_RATE, path)
 
-    def _on_done(self, sig: NDArray[np.float64], played: bool) -> None:
+    def _on_done(self, sig: NDArray[np.float64], played: bool, save_to: Path | None) -> None:
         self.last_signal = sig
-        if self._save_to is not None:
-            self._write(sig, self._save_to)
-            self.status.emit(f"Saved {self._save_to}")
+        if save_to is not None:
+            self._write(sig, save_to)
+            self.status.emit(f"Saved {save_to}")
         else:
             self.status.emit("Played." if played else "Synthesized.")
 

@@ -68,9 +68,10 @@ class MainWindow(QMainWindow):
         self.goals_page = GoalsPage(self.model)
         self.design_page = DesignPage(self.model)
         self.optimize_page = OptimizePage(self.model)
-        self.listen_page = ListenPage(self.model, self.player)
+        self.listen_page = ListenPage(
+            self.model, self.player, ready_check=lambda: self.service.warm
+        )
         self.print_page = PrintPage(self.model, self.settings)
-        self.listen_page.ready_check = lambda: self.service.warm
         # convenient handles on parts of the design page
         self.geometry_panel = self.design_page.geometry_panel
         self.section = self.design_page.section
@@ -220,8 +221,7 @@ class MainWindow(QMainWindow):
         b.setChecked(True)  # type: ignore[attr-defined]
         self.optimize_btn.setVisible(step != "optimize")
         self.print_page.set_active(step == "print")
-        if step == "listen":
-            self.listen_page.update_overlay()
+        self.listen_page.set_active(step == "listen")
 
     def take_snapshot(self) -> None:
         self.listen_page.take_snapshot()

@@ -96,7 +96,11 @@ class ListenPage(QWidget):
     continue_requested = Signal()
 
     def __init__(
-        self, model: ProjectModel, player: AudioPlayer, parent: QWidget | None = None
+        self,
+        model: ProjectModel,
+        player: AudioPlayer,
+        parent: QWidget | None = None,
+        ready_check: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.setObjectName("page")
@@ -114,7 +118,10 @@ class ListenPage(QWidget):
         self.n_overlays = 0
         self.overlay_data: list[tuple[str, list[float]]] = []
         #: returns False while the JAX warm-up is still compiling (avoids blocking the GUI)
-        self.ready_check: Callable[[], bool] = lambda: True
+        self.ready_check: Callable[[], bool] = ready_check or (lambda: True)
+        #: the page is shown; while hidden it computes nothing (the analyses would compete
+        #: for the JAX lock with the live Design analysis and the optimizer)
+        self.active = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
@@ -327,7 +334,16 @@ class ListenPage(QWidget):
                 card.stats.setText("computing...")
 
     def _current_changed(self) -> None:
-        self._timer.start()
+        if self.active:
+            self._timer.start()
+
+    def set_active(self, on: bool) -> None:
+        """The page is shown (or hidden); showing it brings the comparison up to date."""
+        self.active = on
+        if on:
+            self.update_overlay()
+        else:
+            self._timer.stop()
 
     # -- computation ------------------------------------------------------------------------
     def _launch(self, jobs: dict[str, Project]) -> None:
@@ -354,6 +370,8 @@ class ListenPage(QWidget):
         held by the live analysis or the optimizer): missing results are computed in a worker
         and the overlay is redrawn when they arrive.
         """
+        if not self.active:
+            return  # set_active(True) brings it up to date
         if not self.ready_check():
             self._timer.start()
             return
