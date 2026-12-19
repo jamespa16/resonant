@@ -1,38 +1,51 @@
-"""The main window: menus, dockable panels and wiring between the model and the views."""
+"""The main window: a four-step flow (Goals, Design, Listen & compare, Print) plus Optimize.
+
+The header shows the steps, whether the analysis is up to date, and the Optimize button. Each
+step is one page of a stack; the model, undo stack and background analysis are shared.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
-    QDockWidget,
+    QButtonGroup,
     QFileDialog,
+    QFrame,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
-    QTabWidget,
+    QStackedWidget,
+    QVBoxLayout,
     QWidget,
 )
 
-from resonant.gui.audio_panel import AudioPanel
-from resonant.gui.compare_panel import ComparePanel
-from resonant.gui.export_dialog import ExportDialog
-from resonant.gui.geometry_panel import GeometryPanel
+from resonant.gui import style
+from resonant.gui.audio import AudioPlayer
+from resonant.gui.compute import AnalysisResult
+from resonant.gui.design_page import DesignPage
+from resonant.gui.goals_page import GoalsPage
+from resonant.gui.listen_page import ListenPage
 from resonant.gui.model import ProjectModel
-from resonant.gui.optimize_panel import OptimizePanel
-from resonant.gui.plots import PlotsPanel
-from resonant.gui.section import BoreSectionView
+from resonant.gui.optimize_page import OptimizePage
+from resonant.gui.print_page import PrintPage
 from resonant.gui.service import AnalysisService
-from resonant.gui.target_panel import TargetPanel
-from resonant.gui.view3d import View3D
 from resonant.project import Project
 
 MAX_RECENT = 8
 FILTER = "Resonant projects (*.toml *.json)"
+#: (key, label) of the workflow steps shown in the header
+STEPS = (
+    ("goals", "Goals"),
+    ("design", "Design"),
+    ("listen", "Listen && compare"),
+    ("print", "Print"),
+)
 
 
 class MainWindow(QMainWindow):
@@ -49,61 +62,99 @@ class MainWindow(QMainWindow):
         self.confirm_close = confirm_close
         self.model = ProjectModel(project or whistle_project(), self)
         self.service = AnalysisService(parent=self)
+        self.player = AudioPlayer(self)
+        self.setStyleSheet(style.STYLESHEET)
 
-        self.target_panel = TargetPanel(self.model)
-        self.geometry_panel = GeometryPanel(self.model)
-        self.plots = PlotsPanel()
-        self.section = BoreSectionView()
-        self.view3d = View3D()
-        self.optimize_panel = OptimizePanel(self.model)
-        self.compare_panel = ComparePanel(self.model)
-        self.audio_panel = AudioPanel(self.model)
-        self.compare_panel.ready_check = lambda: self.service.warm
+        self.goals_page = GoalsPage(self.model)
+        self.design_page = DesignPage(self.model)
+        self.optimize_page = OptimizePage(self.model)
+        self.listen_page = ListenPage(
+            self.model, self.player, ready_check=lambda: self.service.warm
+        )
+        self.print_page = PrintPage(self.model, self.settings)
+        # convenient handles on parts of the design page
+        self.geometry_panel = self.design_page.geometry_panel
+        self.section = self.design_page.section
+        self.view3d = self.design_page.view3d
 
-        self.setCentralWidget(self.plots)
-        self._docks: dict[str, QDockWidget] = {}
-        self._add_dock("Targets", self.target_panel, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self._add_dock("Geometry", self.geometry_panel, Qt.DockWidgetArea.LeftDockWidgetArea)
-        views = QTabWidget()
-        views.addTab(self.section, "Bore section")
-        views.addTab(self.view3d, "3D")
-        self.views = views
-        self._add_dock("Views", views, Qt.DockWidgetArea.RightDockWidgetArea)
-        self._add_dock("Optimize", self.optimize_panel, Qt.DockWidgetArea.RightDockWidgetArea)
-        self._add_dock("Compare", self.compare_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self._add_dock("Audio", self.audio_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self.tabifyDockWidget(self._docks["Optimize"], self._docks["Compare"])
-        self.tabifyDockWidget(self._docks["Compare"], self._docks["Audio"])
-        self._docks["Optimize"].raise_()
-        self.splitDockWidget(
-            self._docks["Targets"], self._docks["Geometry"], Qt.Orientation.Vertical
-        )
-        self.resizeDocks(
-            [self._docks["Targets"], self._docks["Geometry"]], [520, 400], Qt.Orientation.Vertical
-        )
+        self.pages: dict[str, QWidget] = {
+            "goals": self.goals_page,
+            "design": self.design_page,
+            "optimize": self.optimize_page,
+            "listen": self.listen_page,
+            "print": self.print_page,
+        }
+        self.stack = QStackedWidget()
+        for w in self.pages.values():
+            self.stack.addWidget(w)
+
+        central = QWidget()
+        lay = QVBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self._build_header())
+        lay.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         self.path_label = QLabel()
         self.statusBar().addPermanentWidget(self.path_label)
         self._build_menus()
 
+        self.goals_page.continue_requested.connect(lambda: self.go("design"))
+        self.design_page.play_requested.connect(self._play_note)
+        self.optimize_page.back_requested.connect(lambda: self.go("design"))
+        self.optimize_page.compare_requested.connect(self._compare_snapshot)
+        self.listen_page.back_requested.connect(lambda: self.go("design"))
+        self.listen_page.continue_requested.connect(lambda: self.go("print"))
+        self.print_page.back_requested.connect(lambda: self.go("listen"))
+        self.player.status.connect(lambda s: self.statusBar().showMessage(s, 8000))
+
         self.model.changed.connect(self._on_changed)
         self.model.path_changed.connect(self._update_title)
         self.model.undo_stack.cleanChanged.connect(self._update_title)
-        self.service.state_changed.connect(self.plots.set_state)
-        self.service.result_ready.connect(self.plots.set_result)
-        self.service.failed.connect(self.plots.set_error)
-        self.views.currentChanged.connect(self._tab_changed)
+        self._last_failed = False  # the newest analysis failed (kept until one succeeds)
+        self.service.state_changed.connect(self._state_changed)
+        self.service.result_ready.connect(self._result)
+        self.service.failed.connect(self._failed)
         self._update_title()
         self._on_changed(immediate=True)
-        self.resize(1700, 1000)
+        self.go("design")
+        self.resize(1440, 920)
 
     # -- construction -----------------------------------------------------------------------
-    def _add_dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea) -> None:
-        dock = QDockWidget(title, self)
-        dock.setObjectName(title)
-        dock.setWidget(widget)
-        self.addDockWidget(area, dock)
-        self._docks[title] = dock
+    def _build_header(self) -> QWidget:
+        h = QFrame()
+        h.setObjectName("header")
+        row = QHBoxLayout(h)
+        row.setContentsMargins(18, 8, 18, 8)
+        brand = style.label("Resonant")
+        brand.setStyleSheet("font-weight: 700; font-size: 15px;")
+        self.project_label = style.label("")
+        self.project_label.setStyleSheet("font-weight: 600;")
+        self.file_label = style.label("", "muted")
+        row.addWidget(brand)
+        row.addSpacing(10)
+        row.addWidget(self.project_label)
+        row.addWidget(self.file_label)
+        row.addStretch(1)
+        self.step_group = QButtonGroup(self)
+        self.step_buttons: dict[str, QWidget] = {}
+        for i, (key, text) in enumerate(STEPS):
+            b = style.button(f"{i + 1}  {text}", "step")
+            b.setCheckable(True)
+            b.setToolTip(f"{text.replace('&&', '&')} (Ctrl+{i + 1})")
+            b.clicked.connect(lambda _c=False, k=key: self.go(k))
+            self.step_group.addButton(b)
+            self.step_buttons[key] = b
+            row.addWidget(b)
+        row.addStretch(1)
+        self.state_label = QLabel("")
+        style.set_prop(self.state_label, "pill", "neutral")
+        row.addWidget(self.state_label)
+        self.optimize_btn = style.button("Optimize to goals", "primary")
+        self.optimize_btn.clicked.connect(lambda: self.go("optimize"))
+        row.addWidget(self.optimize_btn)
+        return h
 
     def _build_menus(self) -> None:
         from resonant.presets import PRESETS
@@ -134,10 +185,12 @@ class MainWindow(QMainWindow):
         em.addAction(self.act_undo)
         em.addAction(self.act_redo)
         em.addSeparator()
-        self._action(em, "Take &snapshot", "Ctrl+Shift+S", self.compare_panel.take_snapshot)
-        vm = mb.addMenu("&View")
-        for dock in self._docks.values():
-            vm.addAction(dock.toggleViewAction())
+        self._action(em, "Take &snapshot", "Ctrl+Shift+S", self.take_snapshot)
+        gm = mb.addMenu("&Go")
+        for i, (key, text) in enumerate(STEPS):
+            self._action(gm, f"&{i + 1} {text}", f"Ctrl+{i + 1}", self._goer(key))
+        gm.addSeparator()
+        self._action(gm, "&Optimize to goals", "Ctrl+R", lambda: self.go("optimize"))
         self._refresh_recent()
 
     def _action(
@@ -149,27 +202,80 @@ class MainWindow(QMainWindow):
     ) -> QAction:
         a = QAction(text, self)
         a.setShortcut(QKeySequence(shortcut))
-        a.triggered.connect(slot)
+        a.triggered.connect(lambda _c=False: slot())
         menu.addAction(a)
         return a
 
+    def _goer(self, step: str) -> Callable[[], None]:
+        return lambda: self.go(step)
+
+    # -- navigation -------------------------------------------------------------------------
+    @property
+    def current_step(self) -> str:
+        w = self.stack.currentWidget()
+        return next(k for k, p in self.pages.items() if p is w)
+
+    def go(self, step: str) -> None:
+        self.stack.setCurrentWidget(self.pages[step])
+        nav = "design" if step == "optimize" else step
+        b = self.step_buttons[nav]
+        b.setChecked(True)  # type: ignore[attr-defined]
+        self.optimize_btn.setVisible(step != "optimize")
+        self.print_page.set_active(step == "print")
+        self.listen_page.set_active(step == "listen")
+
+    def take_snapshot(self) -> None:
+        self.listen_page.take_snapshot()
+        self.statusBar().showMessage(f'Saved snapshot "{self.model.snapshots[-1].name}"', 5000)
+
+    def _compare_snapshot(self) -> None:
+        n = len(self.model.snapshots)
+        self.listen_page.set_ab(0, n)
+        self.go("listen")
+
+    def _play_note(self, note: str) -> None:
+        self.player.play([(self.model.project, note)], 1.0, label=note)
+
     # -- model events -----------------------------------------------------------------------
     def _on_changed(self, immediate: bool = False) -> None:
-        inst = self.model.instrument
-        self.section.set_instrument(inst)
-        if self.views.currentWidget() is self.view3d:
-            self.view3d.set_instrument(inst)
         self.service.request(self.model.project, immediate=bool(immediate))
         self._update_title()
 
-    def _tab_changed(self, _i: int) -> None:
-        if self.views.currentWidget() is self.view3d:
-            self.view3d.set_instrument(self.model.instrument)
+    def _state_changed(self, state: str) -> None:
+        if state == "compiling":
+            self.state_label.setText("Compiling (first run takes a while)...")
+        elif state == "computing":
+            self.state_label.setText("Computing...")
+        elif self._last_failed:
+            # the newest edit could not be analysed: the chart still shows an older design
+            self.state_label.setText("Model failed")
+            style.set_prop(self.state_label, "pill", "warn")
+            return
+        else:
+            last = self.service.last
+            self.state_label.setText(
+                f"Up to date · {last.seconds:.1f} s" if last is not None else "Up to date"
+            )
+        style.set_prop(self.state_label, "pill", "ok" if state == "idle" else "neutral")
+
+    def _result(self, r: AnalysisResult) -> None:
+        self._last_failed = False
+        self.design_page.set_result(r)
+        if self.service.state == "idle":
+            self._state_changed("idle")
+
+    def _failed(self, msg: str) -> None:
+        self._last_failed = True
+        self.design_page.set_error(msg)
+        self.state_label.setText("Model failed")
+        style.set_prop(self.state_label, "pill", "warn")
 
     def _update_title(self, *_: object) -> None:
         name = self.model.path.name if self.model.path else "untitled"
         star = "*" if self.model.dirty else ""
         self.setWindowTitle(f"{self.model.project.metadata.name} [{name}{star}] - Resonant")
+        self.project_label.setText(self.model.project.metadata.name)
+        self.file_label.setText(f"{name}{star}")
         self.path_label.setText(str(self.model.path or ""))
 
     # -- files ------------------------------------------------------------------------------
@@ -229,20 +335,20 @@ class MainWindow(QMainWindow):
             a.triggered.connect(lambda _c=False, q=p: self.open_path(q))
         self.recent_menu.setEnabled(bool(self.recent_files()))
 
-    # -- dialogs ----------------------------------------------------------------------------
     def export_dialog(self) -> None:
-        inst = self.model.instrument
-        if inst is None:
+        """File › Export goes to the Print step, where the export lives."""
+        if self.model.instrument is None:
             QMessageBox.information(self, "Export", "The project has no instrument.")
             return
-        ExportDialog(inst, self).exec()
+        self.go("print")
 
     # -- shutdown ---------------------------------------------------------------------------
     def shutdown(self) -> None:
-        self.optimize_panel.wait()
+        self.optimize_page.wait()
         self.service.wait()
-        self.audio_panel.wait()
-        self.compare_panel.wait()
+        self.player.wait()
+        self.listen_page.wait()
+        self.print_page.wait()
         self.view3d.wait()
         self.view3d.close_plotter()
 
@@ -263,3 +369,6 @@ class MainWindow(QMainWindow):
                 return
         self.shutdown()
         event.accept()
+
+
+__all__ = ["STEPS", "MainWindow"]

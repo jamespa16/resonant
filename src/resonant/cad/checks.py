@@ -85,6 +85,86 @@ def _wall_profile(design: Design) -> tuple[float, float]:
     return best, at
 
 
+@dataclass
+class DesignReport:
+    """Printability of the resolved geometry alone (no mesh needed; lengths in mm).
+
+    Attributes:
+        min_wall_mm / min_wall_at_mm: thinnest wall (outer minus cavity radius) and where.
+        min_hole_spacing_mm / min_hole_spacing_between: thinnest web between adjacent hole rims.
+        min_feature_mm / min_feature_name: smallest hole, windway or embouchure dimension.
+        required_wall_mm / required_feature_mm: the material's limits used for the warnings.
+        warnings: limits that are not met.
+    """
+
+    min_wall_mm: float
+    min_wall_at_mm: float
+    min_hole_spacing_mm: float | None
+    min_hole_spacing_between: tuple[str, str] | None
+    min_feature_mm: float | None
+    min_feature_name: str | None
+    required_wall_mm: float
+    required_feature_mm: float
+    warnings: list[str] = field(default_factory=list)
+
+
+def check_design(
+    instrument: Instrument,
+    *,
+    material: str | Material | None = None,
+    options: BuildOptions | None = None,
+    design: Design | None = None,
+) -> DesignReport:
+    """Wall thickness, hole webs and feature sizes of the planned solid (fast: no mesh)."""
+    mat = get_material(material) if material else None
+    d = design or plan_design(instrument, options or BuildOptions(material=material))
+    min_wall_mm, min_wall_at = _wall_profile(d)
+    spacing: float | None = None
+    between: tuple[str, str] | None = None
+    pts = []
+    for h in d.holes:
+        pts.append(
+            (h, np.array([h.x, h.outer_r * math.cos(h.azimuth), h.outer_r * math.sin(h.azimuth)]))
+        )
+    for (ha, pa), (hb, pb) in itertools.pairwise(pts):
+        gap = float(np.linalg.norm(pa - pb)) - ha.radius - hb.radius
+        if spacing is None or gap < spacing:
+            spacing, between = gap, (ha.name, hb.name)
+
+    feats: list[tuple[str, float]] = [(f"hole {h.name} diameter", 2 * h.radius) for h in d.holes]
+    ex = instrument.excitation
+    if isinstance(ex, Fipple):
+        feats += [
+            ("windway height", to_mm(ex.windway_height)),
+            ("window length", to_mm(ex.window_length)),
+        ]
+    if isinstance(ex, AirJet):
+        feats.append(("embouchure width", to_mm(ex.hole_width)))
+    feat_name, feat = min(feats, key=lambda t: t[1]) if feats else (None, None)
+
+    min_wall = mat.min_wall_mm if mat else 0.8
+    min_feat = mat.min_feature_mm if mat else 0.4
+    rep = DesignReport(
+        min_wall_mm, min_wall_at, spacing, between, feat, feat_name, min_wall, min_feat
+    )
+    if min_wall_mm < min_wall:
+        rep.warnings.append(f"wall {min_wall_mm:.2f} mm is below the {min_wall:.2f} mm minimum")
+    if spacing is not None and spacing < min_wall:
+        rep.warnings.append(f"web between holes {between} is {spacing:.2f} mm")
+    if feat is not None and feat < min_feat:
+        rep.warnings.append(
+            f"{feat_name} = {feat:.2f} mm is below the {min_feat:.2f} mm minimum feature size"
+        )
+    if isinstance(ex, Fipple) and instrument.family != "ocarina":
+        rep.warnings += [
+            f"fipple: {msg}"
+            for msg in fipple_warnings(
+                ex, d.bore_points[0][1] * 1e-3, d.head_radius * 1e-3, min_roof=min_wall * 1e-3
+            )
+        ]
+    return rep
+
+
 def check_mesh(
     mesh: trimesh.Trimesh,
     instrument: Instrument | None = None,
@@ -127,53 +207,14 @@ def check_mesh(
         rep.issues.append("volume is not positive (inverted normals?)")
     if instrument is None:
         return rep
-    d = design or plan_design(instrument, options or BuildOptions(material=material))
-    rep.min_wall_mm, rep.min_wall_at_mm = _wall_profile(d)
-
-    # hole-to-hole webs
-    pts = []
-    for h in d.holes:
-        pts.append(
-            (h, np.array([h.x, h.outer_r * math.cos(h.azimuth), h.outer_r * math.sin(h.azimuth)]))
-        )
-    for (ha, pa), (hb, pb) in itertools.pairwise(pts):
-        gap = float(np.linalg.norm(pa - pb)) - ha.radius - hb.radius
-        if rep.min_hole_spacing_mm is None or gap < rep.min_hole_spacing_mm:
-            rep.min_hole_spacing_mm = gap
-            rep.min_hole_spacing_between = (ha.name, hb.name)
-
-    # feature sizes
-    feats: list[tuple[str, float]] = [(f"hole {h.name} diameter", 2 * h.radius) for h in d.holes]
-    ex = instrument.excitation
-    if isinstance(ex, Fipple):
-        feats += [
-            ("windway height", to_mm(ex.windway_height)),
-            ("window length", to_mm(ex.window_length)),
-        ]
-    if isinstance(ex, AirJet):
-        feats.append(("embouchure width", to_mm(ex.hole_width)))
-    if feats:
-        name, val = min(feats, key=lambda t: t[1])
-        rep.min_feature_mm, rep.min_feature_name = val, name
-
-    min_wall = mat.min_wall_mm if mat else 0.8
-    min_feat = mat.min_feature_mm if mat else 0.4
-    if rep.min_wall_mm < min_wall:
-        rep.warnings.append(f"wall {rep.min_wall_mm:.2f} mm is below the {min_wall:.2f} mm minimum")
-    if rep.min_hole_spacing_mm is not None and rep.min_hole_spacing_mm < min_wall:
-        rep.warnings.append(
-            f"web between holes {rep.min_hole_spacing_between} is {rep.min_hole_spacing_mm:.2f} mm"
-        )
-    if rep.min_feature_mm is not None and rep.min_feature_mm < min_feat:
-        rep.warnings.append(
-            f"{rep.min_feature_name} = {rep.min_feature_mm:.2f} mm is below the "
-            f"{min_feat:.2f} mm minimum feature size"
-        )
-    if isinstance(ex, Fipple) and instrument.family != "ocarina":
-        rep.warnings += [
-            f"fipple: {msg}"
-            for msg in fipple_warnings(
-                ex, d.bore_points[0][1] * 1e-3, d.head_radius * 1e-3, min_roof=min_wall * 1e-3
-            )
-        ]
+    dr = check_design(
+        instrument,
+        material=mat,
+        design=design or plan_design(instrument, options or BuildOptions(material=material)),
+    )
+    rep.min_wall_mm, rep.min_wall_at_mm = dr.min_wall_mm, dr.min_wall_at_mm
+    rep.min_hole_spacing_mm = dr.min_hole_spacing_mm
+    rep.min_hole_spacing_between = dr.min_hole_spacing_between
+    rep.min_feature_mm, rep.min_feature_name = dr.min_feature_mm, dr.min_feature_name
+    rep.warnings += dr.warnings
     return rep

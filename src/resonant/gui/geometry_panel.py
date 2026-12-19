@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 
 from resonant.geometry.instrument import Instrument
 from resonant.gui.model import ProjectModel, rebuild_instrument
-from resonant.gui.target_panel import format_validation_error
+from resonant.gui.summary import format_validation_error
 
 _SEP = {" ", "|"}
 _CYCLE = {"x": "o", "o": "h", "h": "x"}

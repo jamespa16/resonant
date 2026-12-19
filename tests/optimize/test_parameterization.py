@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from resonant.geometry.excitation import Fipple
 from resonant.geometry.flat import to_params
 from resonant.optimize import OptimizerSettings, Parameterization, name_matches
 from resonant.presets import whistle, whistle_targets
@@ -161,9 +162,10 @@ def test_frozen_fipple_field_keeps_physical_value():
     t = par.theta0.copy()
     t[par.names.index("bore.radius[0]")] += 1.0
     t[par.names.index("excitation.windway_height")] += 1.0
-    ex = par.instrument(t).excitation
-    assert ex.window_width == pytest.approx(whistle("D").excitation.window_width)
-    assert ex.windway_height != pytest.approx(whistle("D").excitation.windway_height)
+    ex, ref = par.instrument(t).excitation, whistle("D").excitation
+    assert isinstance(ex, Fipple) and isinstance(ref, Fipple)
+    assert ex.window_width == pytest.approx(ref.window_width)
+    assert ex.windway_height != pytest.approx(ref.windway_height)
 
 
 def test_voicing_bounds_include_initial_design():
@@ -173,6 +175,7 @@ def test_voicing_bounds_include_initial_design():
     )
     par = Parameterization(odd, whistle_targets("D"), OptimizerSettings())  # W/h = 10
     back = par.instrument(par.theta0)
+    assert isinstance(back.excitation, Fipple)
     assert back.excitation.windway_height == pytest.approx(0.5e-3)
 
 

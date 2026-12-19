@@ -286,6 +286,39 @@ def test_default_whistle_has_no_hole_overlap():
     assert rep.ok
 
 
+def test_plan_print_matches_segmentation(d_whistle):
+    """The fast plan cuts where segment_instrument cuts, without building a mesh."""
+    from resonant.cad import plan_print
+
+    bed = Bed(220, 220, 250)
+    plan = plan_print(d_whistle, bed, material="PLA")
+    assert plan.vertical
+    assert not plan.error
+    assert plan.length_mm > 250
+    pieces = segment_instrument(d_whistle, bed, material="PLA")
+    assert [p.x_end for p in plan.pieces] == pytest.approx([p.x_end for p in pieces])
+    assert all(p.print_length <= 250 for p in plan.pieces)
+    assert plan.pieces[-1].holes == ("L1", "L2", "L3", "R1", "R2", "R3")
+    one = plan_print(d_whistle, Bed(220, 220, 400), material="PLA")
+    assert len(one.pieces) == 1
+    assert one.pieces[0].print_length == pytest.approx(one.length_mm)
+    tiny = plan_print(d_whistle, Bed(15, 15, 15))
+    assert tiny.error
+    assert tiny.pieces == ()
+
+
+def test_check_design_agrees_with_check_mesh(d_whistle):
+    from resonant.cad import check_design
+
+    rep = check_design(d_whistle, material="PLA")
+    mesh = check_mesh(build_solid(d_whistle, material="PLA"), d_whistle, material="PLA")
+    assert rep.min_wall_mm == pytest.approx(mesh.min_wall_mm)
+    assert rep.min_hole_spacing_mm == pytest.approx(mesh.min_hole_spacing_mm)
+    assert rep.min_hole_spacing_between == mesh.min_hole_spacing_between
+    assert rep.required_wall_mm == MATERIALS["PLA"].min_wall_mm
+    assert rep.warnings == mesh.warnings
+
+
 def test_beak_mouthpiece(d_whistle):
     """The default fipple head narrows to a recorder-style beak; ``cylinder`` keeps it round."""
     beak = build_solid(d_whistle)

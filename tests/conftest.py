@@ -19,6 +19,9 @@ if _WORKERS:
 # Allocate GPU memory on demand rather than reserving 75% of the card up front.
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
+import gc  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+
 import jax  # noqa: E402
 import pytest  # noqa: E402
 
@@ -59,6 +62,19 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if "gpu" in item.keywords:
             item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _release_jax_memory() -> Iterator[None]:
+    """Free compiled JAX programs after each module.
+
+    A worker otherwise keeps every executable it has compiled for the whole session; with one
+    worker per core on a 16 GB machine (a GitHub runner) that runs out of memory. Re-compiles
+    in later modules mostly hit the persistent compilation cache configured above.
+    """
+    yield
+    jax.clear_caches()
+    gc.collect()
 
 
 @pytest.fixture
