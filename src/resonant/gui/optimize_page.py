@@ -153,7 +153,9 @@ class OptimizePage(QWidget):
         self.base: Project | None = None  # the design the run started from
         self.before: AnalysisResult | None = None
         self.after: AnalysisResult | None = None
-        self._prev: tuple[Any, AnalysisResult | None] | None = None
+        #: why the pending result's tuning could not be computed ("" when it could)
+        self.review_error = ""
+        self._prev: tuple[Any, AnalysisResult | None, str] | None = None
         self.iterations: list[int] = []
         self.losses: list[float] = []
         self._offset = 0
@@ -441,7 +443,12 @@ class OptimizePage(QWidget):
             self.curve.setData([], [])
         # A run continued from a pending result keeps it until the new run succeeds, so a
         # failed or unavailable run can hand it back for review.
-        self._prev = (self.last_result, self.after) if self.last_result is not None else None
+        self._prev = (
+            (self.last_result, self.after, self.review_error)
+            if self.last_result is not None
+            else None
+        )
+        self.review_error = ""
         self.last_result = None
         self.outcome = "running"
         self.after = None
@@ -527,6 +534,7 @@ class OptimizePage(QWidget):
         self.status.setText(f"Finished: final loss {result.loss:.4g}.")
         # The previous result's analysis no longer applies; this one's arrives in _on_review.
         self.before = self.after = None
+        self.review_error = ""
         base = self.base or self.model.project
         task = _ReviewTask(result, base, base.model_copy(update={"instrument": result.instrument}))
         # Connect bound methods only: PySide holds a lambda strongly, and a lambda that
@@ -547,8 +555,8 @@ class OptimizePage(QWidget):
             return
         self.before = before if isinstance(before, AnalysisResult) else None
         self.after = after if isinstance(after, AnalysisResult) else None
-        if isinstance(after, Exception):
-            self.sub.setText(f"Could not compute the result's tuning: {after}")
+        err = after if isinstance(after, Exception) else None
+        self.review_error = f"{type(err).__name__}: {err}" if err is not None else ""
         self.n_reviews += 1
         self._show_review()
 
@@ -562,7 +570,7 @@ class OptimizePage(QWidget):
         """A run ended without a result: bring back the result it continued from, if any."""
         self.outcome = ""
         if self._prev is not None:
-            self.last_result, self.after = self._prev
+            self.last_result, self.after, self.review_error = self._prev
             self._prev = None
             self.outcome = "pending"
             text += " The previous result is still here to review."
@@ -596,6 +604,8 @@ class OptimizePage(QWidget):
         h, s = heads.get(o, ("", ""))
         if o == "pending" and self.base is not None and self.model.project != self.base:
             s += ". The design changed since this run started: applying replaces those edits."
+        if o == "pending" and self.review_error:
+            s += f". Could not compute the result's tuning ({self.review_error})."
         self.headline.setText(h)
         self.sub.setText(s)
         show = o in ("pending", "applied", "snapshot", "discarded") and self.before is not None
@@ -614,6 +624,9 @@ class OptimizePage(QWidget):
             sa = summarize_tuning(a.notes, a.cents, a.tolerance, a.target)
             self.after_big.setText(f"{sa.n_in_tune} / {sa.n_total} in tune")
             self.after_small.setText(sa.detail.split(" · ")[0] + self._worst(sa.worst))
+        elif self.last_result is not None and self.review_error:
+            self.after_big.setText("could not compute")
+            self.after_small.setText(self.review_error)
         elif self.last_result is not None:
             self.after_big.setText("computing...")
             self.after_small.setText("")
@@ -645,7 +658,11 @@ class OptimizePage(QWidget):
         okb = in_tune_mask(b.cents, b.tolerance)
         for i, n in enumerate(b.notes):
             ca_ = ac.get(n, np.nan)
-            cells = [n, fmt_cents(float(b.cents[i])), fmt_cents(ca_) if a is not None else "…"]
+            cells = [
+                n,
+                fmt_cents(float(b.cents[i])),
+                fmt_cents(ca_) if a is not None else ("—" if self.review_error else "…"),
+            ]
             for j, text in enumerate(cells):
                 it = QTableWidgetItem(text)
                 if j == 1:

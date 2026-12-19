@@ -710,3 +710,43 @@ def test_optimize_ignores_review_of_an_older_result(window, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: op.n_reviews > n, timeout=120_000)  # run 2's own review
     assert shown() is not None
     assert op.last_result is second
+
+
+def test_design_note_that_is_not_a_target(window):
+    """A chart note switched off on the Goals keyboard is "not a target", not "no pitch"."""
+    from pyqtgraph import ScatterPlotItem, TextItem
+
+    d = window.design_page
+    r = _fake_result([27, -2, 3])
+    r.target[1] = np.nan  # compute_analysis: no target -> NaN target and NaN cents
+    r.cents[1] = np.nan
+    d.set_result(r)
+    assert d.headline.text() == "1 of 2 notes within ±5¢"
+    d.select_note("E5")
+    assert d.ins_pill.text() == "not a target"
+    items = d.chart.getPlotItem().items
+    assert not [i for i in items if isinstance(i, ScatterPlotItem)]  # no "no pitch" marker
+    assert "not a target" in [i.textItem.toPlainText() for i in items if isinstance(i, TextItem)]
+
+
+def test_header_keeps_model_failed_until_a_result(window):
+    window._failed("ValueError: bad bore")
+    window._state_changed("idle")  # the service finishes the failed request
+    assert window.state_label.text() == "Model failed"
+    window._result(_fake_result([1, 2]))
+    window._state_changed("idle")
+    assert window.state_label.text().startswith("Up to date")
+
+
+def test_optimize_review_shows_why_tuning_failed(window, qtbot, monkeypatch):
+    import resonant.optimize as opt
+
+    monkeypatch.setattr(opt, "optimize", _fake_optimize())
+    op = window.optimize_page
+    _run(op, qtbot)
+    qtbot.waitUntil(lambda: op.n_reviews >= 1, timeout=120_000)
+    op._on_review(op.last_result, op.before, RuntimeError("no resonance"))
+    assert op.after_big.text() == "could not compute"
+    assert "no resonance" in op.after_small.text()
+    assert "Could not compute the result's tuning" in op.sub.text()
+    assert op.tuning_table.item(0, 2).text() == "—"

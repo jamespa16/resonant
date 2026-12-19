@@ -112,6 +112,7 @@ class MainWindow(QMainWindow):
         self.model.changed.connect(self._on_changed)
         self.model.path_changed.connect(self._update_title)
         self.model.undo_stack.cleanChanged.connect(self._update_title)
+        self._last_failed = False  # the newest analysis failed (kept until one succeeds)
         self.service.state_changed.connect(self._state_changed)
         self.service.result_ready.connect(self._result)
         self.service.failed.connect(self._failed)
@@ -245,6 +246,11 @@ class MainWindow(QMainWindow):
             self.state_label.setText("Compiling (first run takes a while)...")
         elif state == "computing":
             self.state_label.setText("Computing...")
+        elif self._last_failed:
+            # the newest edit could not be analysed: the chart still shows an older design
+            self.state_label.setText("Model failed")
+            style.set_prop(self.state_label, "pill", "warn")
+            return
         else:
             last = self.service.last
             self.state_label.setText(
@@ -253,11 +259,13 @@ class MainWindow(QMainWindow):
         style.set_prop(self.state_label, "pill", "ok" if state == "idle" else "neutral")
 
     def _result(self, r: AnalysisResult) -> None:
+        self._last_failed = False
         self.design_page.set_result(r)
         if self.service.state == "idle":
             self._state_changed("idle")
 
     def _failed(self, msg: str) -> None:
+        self._last_failed = True
         self.design_page.set_error(msg)
         self.state_label.setText("Model failed")
         style.set_prop(self.state_label, "pill", "warn")

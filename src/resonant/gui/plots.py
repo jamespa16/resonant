@@ -46,11 +46,14 @@ def draw_tuning(
     labels: bool = False,
     groups: Sequence[int] | None = None,
     selected: int | None = None,
+    targeted: Sequence[bool] | None = None,
 ) -> list[tuple[str, list[float]]]:
     """Draw grouped bars (one group per note, one bar per series) and the tolerance band.
 
     A note with no predicted pitch (NaN) gets **no bar**: a grey "no pitch" marker is drawn at
-    the axis instead, so a failed note never looks perfectly in tune. ``groups`` (e.g. the
+    the axis instead, so a failed note never looks perfectly in tune. A note that is in the
+    chart but not a target (``targeted[i]`` false) has no deviation either; it is labelled
+    "not a target" without the marker. ``groups`` (e.g. the
     register of each note) draws a separator wherever it changes; ``selected`` highlights a note.
 
     Returns the plotted data ``[(label, cents), ...]`` with NaN kept as NaN.
@@ -89,6 +92,7 @@ def draw_tuning(
     width = 0.78 / k
     out = []
     missing_marked: set[int] = set()
+    is_target = [True] * n if targeted is None else [bool(t) for t in targeted]
     font = QFont()
     font.setPointSize(8)
     for si, (name, cents, color) in enumerate(series):
@@ -104,6 +108,8 @@ def draw_tuning(
             plot.addItem(bars)
         for i in (int(j) for j in np.flatnonzero(~fin)):
             missing_marked.add(i)
+            if not is_target[i]:
+                continue
             mark = pg.ScatterPlotItem(
                 [xs[i]],
                 [0.0],
@@ -125,7 +131,8 @@ def draw_tuning(
                 plot.addItem(t)
         out.append((name, [float(v) for v in vals]))
     for i in sorted(missing_marked):
-        t = pg.TextItem("no pitch", color=QColor(style.MUTED), anchor=(0.5, 0.0))
+        text = "no pitch" if is_target[i] else "not a target"
+        t = pg.TextItem(text, color=QColor(style.MUTED), anchor=(0.5, 0.0))
         t.setFont(font)
         t.setPos(QPointF(float(i), 0.0))
         plot.addItem(t)
@@ -168,10 +175,18 @@ class TuningChart(pg.PlotWidget):  # type: ignore[misc]
         groups: Sequence[int] | None = None,
         selected: int | None = None,
         labels: bool = True,
+        targeted: Sequence[bool] | None = None,
     ) -> list[tuple[str, list[float]]]:
         self.n_notes = len(notes)
         self.data = draw_tuning(
-            self, notes, series, tolerance, labels=labels, groups=groups, selected=selected
+            self,
+            notes,
+            series,
+            tolerance,
+            labels=labels,
+            groups=groups,
+            selected=selected,
+            targeted=targeted,
         )
         return self.data
 

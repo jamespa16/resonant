@@ -283,6 +283,7 @@ class DesignPage(QWidget):
             r.tolerance,
             groups=self._registers(),
             selected=sel,
+            targeted=[bool(math.isfinite(t)) for t in r.target],
         )
 
     def select_note(self, note: str) -> None:
@@ -307,7 +308,10 @@ class DesignPage(QWidget):
         res = {f.note: f.resonance for f in inst.fingerings.fingerings} if inst else {}
         self.ins_note.setText(self.selected_note)
         self.ins_reg.setText(register_name(res.get(self.selected_note, 1)))
-        if not math.isfinite(c):
+        if not math.isfinite(float(r.target[i])):
+            # still in the fingering chart but switched off on the Goals keyboard
+            verdict, tone = ("not a target", "neutral")
+        elif not math.isfinite(c):
             verdict, tone = ("no pitch found", "warn")
         elif abs(c) <= tol:
             verdict, tone = (f"{fmt_cents(c)} · in tune", "ok")

@@ -408,6 +408,10 @@ class ListenPage(QWidget):
         if self.selected_note not in notes:
             self.selected_note = notes[0] if notes else None
         sel = notes.index(self.selected_note) if self.selected_note in notes else None
+        self._targets = {
+            **dict(zip(rb.notes, rb.target, strict=True)),
+            **dict(zip(ra.notes, ra.target, strict=True)),
+        }
         self.overlay_data = self.plot.draw(
             notes,
             [
@@ -417,12 +421,9 @@ class ListenPage(QWidget):
             tol,
             selected=sel,
             labels=False,
+            targeted=[bool(np.isfinite(self._targets.get(n, np.nan))) for n in notes],
         )
         self._notes, self._va, self._vb = notes, va, vb
-        self._targets = {
-            **dict(zip(rb.notes, rb.target, strict=True)),
-            **dict(zip(ra.notes, ra.target, strict=True)),
-        }
         self.info.setText(
             "Both sides are the same version." if self.a == self.b else compare_tuning(va, vb).text
         )

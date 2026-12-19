@@ -128,9 +128,10 @@ def summarize_tuning(
         for n, cc, t in zip(notes, c, tgt, strict=True)
         if math.isfinite(t) and not math.isfinite(cc)
     ]
-    tols = {float(t) for t in tol}
+    targeted = np.isfinite(tgt)
+    tols = {float(t) for t, has in zip(tol, targeted, strict=True) if has}
     return TuningSummary(
-        n_total=len(c),
+        n_total=int(targeted.sum()),  # notes in the chart but not targets don't count
         n_in_tune=int(ok.sum()),
         rms=rms,
         worst=worst,
