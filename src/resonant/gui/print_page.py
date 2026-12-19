@@ -734,12 +734,19 @@ class PrintPage(QWidget):
         from copy import copy
 
         task = _MeshTask(self._mesh_key, inst, copy(self.s), len(self.plan.pieces))
-        task.signals.done.connect(self._on_mesh)
         # Keep every queued or running task until it reports back: dropping one early lets
         # its signals object be collected before it emits.
-        task.signals.finished.connect(lambda: self._tasks.remove(task))
+        # Connect bound methods only: PySide holds a lambda strongly, and a lambda that
+        # captures the task makes a task -> signals -> lambda -> task cycle. Python's cycle
+        # collector may then destroy the signals QObject on a worker thread, which can
+        # deadlock with the GUI thread (Qt lock vs GIL).
+        task.signals.done.connect(self._on_mesh)
+        task.signals.finished.connect(self._task_finished)
         self._tasks.append(task)
         self._pool.start(task)
+
+    def _task_finished(self) -> None:
+        self._tasks.pop(0)  # one worker thread runs the checks in the order they were queued
 
     def _on_mesh(self, key: object, result: object) -> None:
         if key != self._mesh_key:

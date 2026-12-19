@@ -681,3 +681,32 @@ def test_optimize_failed_continuation_keeps_result(window, qtbot, monkeypatch):
     assert op.outcome == "pending"
     assert "previous result" in op.status.text()
     assert op.apply_btn.isVisibleTo(op)
+
+
+def test_optimize_ignores_review_of_an_older_result(window, qtbot, monkeypatch):
+    """Regression: a review that waited on the JAX lock behind a later run used to fill the
+    After column with the older result's tuning, next to the newer result's Apply button."""
+    import copy
+
+    import resonant.optimize as opt
+
+    monkeypatch.setattr(opt, "optimize", _fake_optimize())
+    op = window.optimize_page
+    _run(op, qtbot)
+    qtbot.waitUntil(lambda: op.n_reviews >= 1, timeout=120_000)
+    first, before1, after1 = op.last_result, op.before, op.after
+    assert after1 is not None
+    second = copy.copy(first)
+    n = op.n_reviews
+
+    def shown():  # read through a call: the asserts below see op.after change
+        return op.after
+
+    op._on_result(second)
+    assert shown() is None  # the old analysis is cleared with the new result
+    op._on_review(first, before1, after1)  # run 1's review arrives late
+    assert shown() is None
+    assert op.n_reviews == n
+    qtbot.waitUntil(lambda: op.n_reviews > n, timeout=120_000)  # run 2's own review
+    assert shown() is not None
+    assert op.last_result is second

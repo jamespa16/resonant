@@ -102,15 +102,19 @@ class OptimizeWorker(QThread):
 
 
 class _Signals(QObject):
-    done = Signal(object, object)
+    done = Signal(object, object, object)  # result, before analysis, after analysis
 
 
 class _ReviewTask(QRunnable):
-    """Tuning of the design before and after the run (no impedance curves)."""
+    """Tuning of the design before and after the run (no impedance curves).
 
-    def __init__(self, before: Project, after: Project) -> None:
+    ``result`` is the optimizer result the review is for; it comes back with ``done`` so a
+    review that arrives after a newer result can be told apart.
+    """
+
+    def __init__(self, result: Any, before: Project, after: Project) -> None:
         super().__init__()
-        self.before, self.after = before, after
+        self.result, self.before, self.after = result, before, after
         self.signals = _Signals()
 
     def run(self) -> None:
@@ -120,7 +124,7 @@ class _ReviewTask(QRunnable):
                 out.append(compute_analysis(p, with_impedance=False, with_metrics=False))
             except Exception as exc:
                 out.append(exc)
-        self.signals.done.emit(out[0], out[1])
+        self.signals.done.emit(self.result, out[0], out[1])
 
 
 def _table(cols: list[str]) -> QTableWidget:
@@ -521,15 +525,26 @@ class OptimizePage(QWidget):
             self.losses = [float(v) for v in result.history]
             self.curve.setData(self.iterations, np.maximum(self.losses, 1e-12))
         self.status.setText(f"Finished: final loss {result.loss:.4g}.")
+        # The previous result's analysis no longer applies; this one's arrives in _on_review.
+        self.before = self.after = None
         base = self.base or self.model.project
-        task = _ReviewTask(base, base.model_copy(update={"instrument": result.instrument}))
+        task = _ReviewTask(result, base, base.model_copy(update={"instrument": result.instrument}))
+        # Connect bound methods only: PySide holds a lambda strongly, and a lambda that
+        # captures the task makes a task -> signals -> lambda -> task cycle. Python's cycle
+        # collector may then destroy the signals QObject on a worker thread, which can
+        # deadlock with the GUI thread (Qt lock vs GIL).
         task.signals.done.connect(self._on_review)
-        task.signals.done.connect(lambda *_: self._tasks.remove(task))
         self._tasks.append(task)  # kept until it reports back
         self._pool.start(task)
         self._show_review()
 
-    def _on_review(self, before: object, after: object) -> None:
+    def _on_review(self, result: Any, before: object, after: object) -> None:
+        self._tasks = [t for t in self._tasks if t.result is not result]  # it has reported
+        if result is not self.last_result:
+            # A review that waited on the JAX lock behind a later run: it describes a result
+            # that is no longer the one awaiting review, and showing it next to that result's
+            # Apply button would be wrong.
+            return
         self.before = before if isinstance(before, AnalysisResult) else None
         self.after = after if isinstance(after, AnalysisResult) else None
         if isinstance(after, Exception):

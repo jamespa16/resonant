@@ -147,12 +147,23 @@ class AudioPlayer(QObject):
             return
         self.status.emit(f"Synthesizing {label}..." if label else "Synthesizing...")
         task = _Task(parts, duration, play, save_to)
+        # Connect bound methods only: PySide holds a lambda strongly, and a lambda that
+        # captures the task makes a task -> signals -> lambda -> task cycle. Python's cycle
+        # collector may then destroy the signals QObject on a worker thread, which can
+        # deadlock with the GUI thread (Qt lock vs GIL).
         task.signals.done.connect(self._on_done)
-        task.signals.failed.connect(lambda m: self.status.emit(f"Synthesis failed: {m}"))
+        task.signals.failed.connect(self._on_failed)
         task.signals.unavailable.connect(self._on_unavailable)
-        task.signals.finished.connect(lambda: self._tasks.remove(task))
+        task.signals.finished.connect(self._task_finished)
         self._tasks.append(task)
         self._pool.start(task)
+
+    def _task_finished(self) -> None:
+        # one worker thread runs the tasks in the order they were started
+        self._tasks.pop(0)
+
+    def _on_failed(self, msg: str) -> None:
+        self.status.emit(f"Synthesis failed: {msg}")
 
     def _write(self, sig: NDArray[np.float64], path: Path) -> None:
         from resonant import synth

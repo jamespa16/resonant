@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -13,6 +14,19 @@ pytest.importorskip("pyqtgraph")
 from PySide6.QtCore import QSettings
 
 from resonant.gui.main_window import MainWindow
+
+
+@pytest.fixture(autouse=True)
+def _collect_on_main_thread():
+    """Collect each test's garbage (its closed window) on the GUI thread.
+
+    Left to the cyclic collector, a window's Qt objects can be destroyed on whichever thread
+    happens to trigger a collection, such as the next test's JAX worker, which can deadlock
+    with the GUI thread (a Qt lock against the GIL). This fixture is set up before qtbot, so
+    its teardown runs after qtbot has closed and released the test's widgets.
+    """
+    yield
+    gc.collect()
 
 
 @pytest.fixture
